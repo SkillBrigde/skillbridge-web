@@ -10,7 +10,9 @@ export const MENTEE_NAV: NavItem[] = [
 ];
 
 export const MENTOR_NAV: NavItem[] = [
+  { href: "/mentor/profile", label: "Hồ sơ" },
   { href: "/mentor/studio", label: "Dịch vụ" },
+  { href: "/bookings", label: "Đơn đặt lịch" },
   { href: "/mentor/schedule", label: "Lịch dạy" },
   { href: "/mentor/wallet", label: "Doanh thu" },
   { href: "/mentor/reputation", label: "Đánh giá" },
@@ -18,9 +20,11 @@ export const MENTOR_NAV: NavItem[] = [
 ];
 
 export const ADMIN_NAV: NavItem[] = [
+  { href: "/admin/kyc", label: "Xác minh Mentor" },
+  { href: "/admin/escrow", label: "Escrow & Tra cứu đơn" },
+  { href: "/admin/users", label: "Tài khoản" },
+  { href: "/admin/catalog", label: "Danh mục" },
   { href: "/admin/disputes", label: "Tranh chấp SLA" },
-  { href: "/admin/kyc", label: "Duyệt KYC" },
-  { href: "/admin/escrow", label: "Sổ cái Escrow" },
   { href: "/mentors", label: "Sàn Mentors" },
 ];
 
