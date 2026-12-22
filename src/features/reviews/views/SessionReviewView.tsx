@@ -1,109 +1,87 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useCallback, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import {
-  Avatar,
-  Button,
-  Textarea,
-  Checkbox,
-  EmptyState,
-  NoticeBanner,
-} from "@/components/ui";
+import { Avatar, Button, Textarea, Checkbox, EmptyState, NoticeBanner } from "@/components/ui";
 import { StarRating } from "@/components/ui/star-rating";
-import { useAppState, actions } from "@/lib/store";
+import { useSession, useNow } from "@/lib/store";
+import { useRemote } from "@/features/learning/useRemote";
+import { createReview, getBooking, getMyPendingReviews, getPublicMentorProfile, getReview, updateReview } from "@/services";
+import { message } from "@/lib/api-results";
+import { editable, findPending, rememberReview, reviewInput, savedReview } from "../review";
 
-const CRITERIA = [
-  { id: "expertise", label: "Chuyên Môn & Kiến Thức (Expertise)" },
-  { id: "communication", label: "Kỹ Năng Sư Phạm & Truyền Đạt (Communication)" },
-  { id: "helpfulness", label: "Độ Hữu Ích So Với Kỳ Vọng (Helpfulness)" },
-  { id: "overall", label: "Đánh Giá Tổng Quan (Overall Rating)" },
-];
+async function loadReview(userId:string, reference:string) {
+  const saved = savedReview(userId,reference);
+  const pending = saved ? undefined : await findPending(reference,page => getMyPendingReviews({page,pageSize:50}));
+  const id = saved?.bookingId ?? pending?.bookingId;
+  if (!id) return null;
+  const booking = await getBooking(id);
+  if (booking.menteeUserId !== userId || booking.status !== "Completed" ||
+      (pending && pending.mentorId !== booking.mentorId)) return null;
+  const [mentor,review] = await Promise.all([
+    getPublicMentorProfile(booking.mentorId).catch(()=>null),
+    saved ? getReview(saved.id) : undefined,
+  ]);
+  if (review && review.mentorId !== booking.mentorId) return null;
+  return {booking,mentor,review,pending};
+}
 
 export function SessionReviewView() {
-  const params = useParams<{ sessionId: string }>();
+  const {sessionId} = useParams<{sessionId:string}>();
+  const {user} = useSession();
+  return user && <ReviewPage key={user.id + sessionId} reference={sessionId} userId={user.id}/>;
+}
+
+function ReviewPage({reference,userId}:{reference:string;userId:string}) {
   const router = useRouter();
-  const state = useAppState();
+  const read = useCallback(()=>loadReview(userId,reference),[userId,reference]);
+  const {data,error,refresh} = useRemote(read);
+  if (error) return <div className="sb-page-state"><NoticeBanner variant="error">{error}</NoticeBanner>
+    <Button onClick={refresh}>Thử lại</Button></div>;
+  if (data === undefined) return <div className="sb-page-state">Đang tải đánh giá…</div>;
+  if (!data) return <div className="mx-auto max-w-2xl px-4 py-20">
+    <EmptyState title="Không có đánh giá đang chờ"
+      description="Mỗi gói đã hoàn tất được đánh giá một lần. Nếu đã gửi, hãy mở lại trên trình duyệt đã dùng để sửa trong 48 giờ."
+      action={{label:"Về đơn đặt lịch",onClick:()=>router.push("/bookings")}}/>
+  </div>;
+  return <ReviewForm {...data} userId={userId}/>;
+}
 
-  const sessionId = params.sessionId;
-  const booking = useMemo(
-    () =>
-      state.bookings.find(
-        (b) =>
-          b.id === sessionId ||
-          b.code === sessionId ||
-          b.code === `#${sessionId}` ||
-          b.code.toLowerCase().includes(sessionId.toLowerCase())
-      ),
-    [state.bookings, sessionId]
-  );
-
-  const existingReview = useMemo(
-    () => (booking ? state.reviews.find((r) => r.bookingId === booking.id) : null),
-    [state.reviews, booking]
-  );
-
-  const mentor = useMemo(
-    () => (booking ? state.mentors.find((m) => m.id === booking.mentorId) : null),
-    [state.mentors, booking]
-  );
-
-  const [ratings, setRatings] = useState<Record<string, number>>({
-    expertise: existingReview?.ratings.technicalDepth || 5,
-    communication: existingReview?.ratings.communication || 5,
-    helpfulness: existingReview?.ratings.valueDelivered || 5,
-    overall: existingReview?.ratings.overallSatisfaction || 5,
+function ReviewForm({booking,mentor,review,pending,userId}:NonNullable<Awaited<ReturnType<typeof loadReview>>> & {userId:string}) {
+  const router = useRouter();
+  const now = useNow("second");
+  const [existing,setExisting] = useState(review);
+  const [ratings,setRatings] = useState<Record<string,number>>({
+    expertise:review?.expertiseRating ?? 0, communication:review?.communicationRating ?? 0,
+    helpfulness:review?.helpfulnessRating ?? 0, overall:review?.overallRating ?? 0,
   });
-  const [comment, setComment] = useState(
-    existingReview?.comment ||
-      "Buổi học rất hữu ích! Mentor giải thích cặn kẽ các vấn đề kỹ thuật và đưa ra giải pháp rõ ràng, thực chiến."
-  );
-  const [isPublic, setIsPublic] = useState(true);
-  const [errorMsg, setErrorMsg] = useState("");
-  const [success, setSuccess] = useState(false);
+  const [comment,setComment] = useState(review?.comment ?? "");
+  const [confirmed,setConfirmed] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const [success,setSuccess] = useState(false);
+  const [errorMsg,setErrorMsg] = useState("");
+  const closed = !!existing && !editable(existing.createdAtUtc,now);
+  const locked = busy || closed || success;
+  const back = "/bookings/" + booking.id;
 
-  if (!booking || !mentor) {
-    return (
-      <div className="mx-auto max-w-2xl px-4 py-20">
-        <EmptyState
-          title="Không tìm thấy buổi học"
-          description="Đơn đặt lịch không tồn tại hoặc bạn không có quyền đánh giá."
-          action={{
-            label: "Quay về lịch học",
-            onClick: () => router.push("/bookings"),
-          }}
-        />
-      </div>
-    );
-  }
-
-  const handleSubmit = () => {
+  async function handleSubmit() {
+    if (locked || !confirmed) return;
     setErrorMsg("");
-    if (!comment.trim()) {
-      setErrorMsg("Vui lòng nhập nhận xét của bạn.");
-      return;
-    }
-
-    const res = actions.submitReview(booking.id, {
-      ratings: {
-        technicalDepth: ratings.expertise || 5,
-        communication: ratings.communication || 5,
-        valueDelivered: ratings.helpfulness || 5,
-        overallSatisfaction: ratings.overall || 5,
-      },
-      comment: comment.trim(),
-      isPublic,
-    });
-
-    if (!res.ok) {
-      setErrorMsg(res.error || "Gửi đánh giá không thành công.");
-    } else {
+    setBusy(true);
+    try {
+      const input = reviewInput(ratings,comment);
+      if (existing) {
+        await updateReview(existing.id,input);
+      } else if (pending) {
+        const saved = await createReview({...pending,...input});
+        rememberReview(userId,pending,saved);
+        setExisting(saved);
+      } else return;
+      setComment(input.comment);
       setSuccess(true);
-      setTimeout(() => {
-        router.push("/bookings");
-      }, 1200);
-    }
-  };
+    } catch (e) { setErrorMsg(message(e)); }
+    finally { setBusy(false); }
+  }
 
   return (
     <div className="mx-auto max-w-2xl px-4 sm:px-6 lg:px-8 py-10">
@@ -112,13 +90,13 @@ export function SessionReviewView() {
         {/* Header */}
         <div className="p-6 border-b border-white/[0.06]">
           <div className="flex items-center gap-3 mb-2">
-            <Avatar src={mentor.avatarUrl} alt={mentor.fullName} size="md" />
+            <Avatar src={mentor?.avatarUrl} alt={mentor?.fullName ?? ""} size="md" />
             <div>
               <h1 className="text-lg font-semibold text-[#F0F2F5] tracking-tight">
-                Đánh Giá Buổi Học Với Mentor {mentor.fullName}
+                Đánh Giá Buổi Học Với Mentor {mentor?.fullName ?? ""}
               </h1>
               <p className="text-xs text-[#5D6474] font-mono">
-                Booking #{booking.code} — {booking.serviceName}
+                Booking #{booking.bookingCode} — {booking.serviceSnapshot.title}
               </p>
             </div>
           </div>
@@ -126,6 +104,7 @@ export function SessionReviewView() {
 
         {/* Body */}
         <div className="p-6 space-y-6">
+          {closed && <NoticeBanner variant="warning">Đã hết thời hạn chỉnh sửa 48 giờ.</NoticeBanner>}
           {errorMsg && <NoticeBanner variant="error" message={errorMsg} />}
           {success && (
             <NoticeBanner
@@ -146,6 +125,7 @@ export function SessionReviewView() {
                 </span>
               </div>
               <StarRating
+                readOnly={locked}
                 value={ratings[criterion.id]}
                 onChange={(val) =>
                   setRatings((prev) => ({ ...prev, [criterion.id]: val }))
@@ -161,31 +141,38 @@ export function SessionReviewView() {
               Nhận xét chi tiết của bạn (Chia sẻ với cộng đồng)
             </label>
             <Textarea
-              value={comment}
+              disabled={locked} maxLength={4000} value={comment}
               onChange={(e) => setComment(e.target.value)}
               rows={4}
               placeholder="Chia sẻ cảm nhận về buổi học..."
             />
           </div>
 
-          {/* Public checkbox */}
+          <p className="text-xs text-[#9BA1B0]">Mỗi đơn được đánh giá một lần. Bạn có thể sửa trong 48 giờ trên trình duyệt đã gửi.</p>
           <Checkbox
-            label="Hiển thị nhận xét công khai trên hồ sơ của Mentor"
-            checked={isPublic}
-            onChange={(e) => setIsPublic(e.target.checked)}
+            label="Tôi đồng ý công khai đánh giá trên hồ sơ mentor"
+            disabled={locked} checked={confirmed || closed}
+            onChange={(e) => setConfirmed(e.target.checked)}
           />
         </div>
 
         {/* Footer */}
         <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-white/[0.06]">
-          <Button variant="ghost" onClick={() => router.push("/bookings")}>
-            Hủy
+          <Button variant="ghost" disabled={busy} onClick={() => router.push(back)}>
+            Về đơn đặt lịch
           </Button>
-          <Button variant="primary" disabled={success} onClick={handleSubmit}>
-            Gửi Đánh Giá &amp; Hoàn Tất
-          </Button>
+          {success && !closed ? <Button onClick={()=>{setConfirmed(false);setSuccess(false);}}>Sửa đánh giá</Button> : !closed && <Button variant="primary" disabled={locked || !confirmed} onClick={handleSubmit}>
+            {busy ? "Đang lưu…" : existing ? "Lưu thay đổi" : "Gửi Đánh Giá & Hoàn Tất"}
+          </Button>}
         </div>
       </div>
     </div>
   );
 }
+
+const CRITERIA = [
+  { id: "expertise", label: "Chuyên Môn & Kiến Thức (Expertise)" },
+  { id: "communication", label: "Kỹ Năng Sư Phạm & Truyền Đạt (Communication)" },
+  { id: "helpfulness", label: "Độ Hữu Ích So Với Kỳ Vọng (Helpfulness)" },
+  { id: "overall", label: "Đánh Giá Tổng Quan (Overall Rating)" },
+];
