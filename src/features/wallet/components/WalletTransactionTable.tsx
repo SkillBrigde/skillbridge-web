@@ -9,15 +9,18 @@ import {
   TableCell,
 } from "@/components/ui/data-table";
 import { Badge } from "@/components/ui/badge";
-import { vnd, slotDateLabel, getLedgerTypeInfo, type LedgerEntry } from "@/lib/domain";
+import Link from "next/link";
+import type { WalletTransactionResponse } from "@/types/api";
+import { amount } from "@/features/booking/orders";
 
 interface WalletTransactionTableProps {
-  entries: LedgerEntry[];
+  entries: WalletTransactionResponse[];
+  currency: string;
   emptyMessage?: string;
 }
 
 export function WalletTransactionTable({
-  entries,
+  entries, currency,
   emptyMessage = "Chưa có giao dịch nào trong sổ cái.",
 }: WalletTransactionTableProps) {
   return (
@@ -42,34 +45,27 @@ export function WalletTransactionTable({
             </TableRow>
           ) : (
             entries.map((tx) => {
-              const isPositive = tx.type === "Deposit" || tx.type === "Refund";
-              const isHold = tx.type === "EscrowHold";
-              const amountColor = isPositive
-                ? "text-[#27C98F]"
-                : isHold
-                ? "text-[#F5A623]"
-                : "text-[#9BA1B0]";
-              const { label: statusLabel, variant: statusVariant } = getLedgerTypeInfo(tx.type);
-
+              const held = tx.type === "GatewayEscrowHold";
+              const amountColor = held ? "text-[#F5A623]" : "text-[#9BA1B0]";
               return (
                 <TableRow key={tx.id}>
                   <TableCell className="font-mono text-xs text-[#5D6474]">
                     {tx.id}
                   </TableCell>
                   <TableCell className="text-xs font-medium">
-                    {tx.type}
+                    {held ? "Ký quỹ" : tx.type}
                   </TableCell>
                   <TableCell className="text-xs max-w-[240px] truncate text-[#E3E2E5]">
-                    {tx.note}
+                    {tx.referenceType === "Booking" ? <Link className="underline" href={"/bookings/" + tx.referenceId}>Xem đơn đặt lịch</Link> : tx.referenceType}
                   </TableCell>
                   <TableCell className={`text-right font-mono font-medium ${amountColor}`}>
-                    {isPositive ? "+" : "-"}{vnd(tx.amountVnd)}
+                    {amount(tx.amount,currency)}
                   </TableCell>
                   <TableCell>
-                    <Badge variant={statusVariant}>{statusLabel}</Badge>
+                    <Badge variant="neutral">{held ? "Đã ghi nhận ký quỹ" : tx.type}</Badge>
                   </TableCell>
                   <TableCell className="text-right text-xs font-mono text-[#5D6474]">
-                    {slotDateLabel(tx.ts)}
+                    {new Date(tx.createdAtUtc).toLocaleString("vi-VN")}
                   </TableCell>
                 </TableRow>
               );

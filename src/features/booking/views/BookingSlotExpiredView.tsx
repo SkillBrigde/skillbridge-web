@@ -1,46 +1,51 @@
 "use client";
 
-import { useMemo, Suspense } from "react";
+import { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Badge, Button } from "@/components/ui";
 import { Clock, RefreshCw } from "lucide-react";
-import { useAppState, useNow, actions, availableSlots } from "@/lib/store";
+import { getBooking, availableMentorSlots } from "@/services";
+import type { BookingResponse, AvailabilitySlotResponse } from "@/types/api";
 import { slotTimeLabel, slotDateLabel } from "@/lib/domain";
 
 function SlotExpiredContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const state = useAppState();
-  const now = useNow("second");
 
   const bookingId = searchParams.get("booking") || "";
-  const booking = useMemo(() => {
-    return state.bookings.find((b) => b.id === bookingId);
-  }, [state.bookings, bookingId]);
+  const [booking, setBooking] = useState<BookingResponse | null>(null);
+  const [altSlots, setAltSlots] = useState<AvailabilitySlotResponse[]>([]);
+  const [message, setMessage] = useState("Đang tải lịch…");
 
-  const mentor = useMemo(() => {
-    return booking ? state.mentors.find((m) => m.id === booking.mentorId) : null;
-  }, [state.mentors, booking]);
-
-  const altSlots = useMemo(() => {
-    if (!mentor) return [];
-    return availableSlots(state, mentor.id, now, 4);
-  }, [state, mentor, now]);
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      if (!bookingId) throw new Error("Thiếu mã đơn đặt lịch.");
+      const order = await getBooking(bookingId);
+      if (!active) return;
+      if (!["PendingPayment", "Cancelled"].includes(order.status) || Date.parse(order.heldUntilUtc) > Date.now()) {
+        router.replace("/checkout/" + order.id);
+        return;
+      }
+      setBooking(order);
+      const today = new Date();
+      const end = new Date(today.getTime() + 30 * 86400000);
+      const slots = await availableMentorSlots(order.mentorId, today.toISOString().slice(0, 10), end.toISOString().slice(0, 10));
+      if (!active) return;
+      setAltSlots(slots.filter(s => Date.parse(s.startAtUtc) > Date.now() + 600000 && Date.parse(s.endAtUtc) - Date.parse(s.startAtUtc) === order.serviceSnapshot.durationMinutes * 60000).slice(0,4));
+      setMessage("Chưa có khung giờ trống trong danh sách.");
+    }
+    load().catch(error => {
+      if (active) setMessage(error.message);
+    });
+    return () => { active = false; };
+  }, [bookingId, router]);
 
   const handleReLock = (slotId: string) => {
-    if (!booking) {
-      router.push("/mentors");
-      return;
-    }
-    const res = actions.lockSlot(booking.id, slotId, booking.intake || {
-      coreIssue: "Tiếp tục đặt lịch sau khi hết hạn giữ chỗ",
-      link: "https://github.com/",
-      expectation: "Hoàn tất buổi học",
-    });
-    if (res.ok) {
-      router.push(`/checkout/${booking.id}`);
-    }
+    if (!booking) return;
+    const params = new URLSearchParams({ serviceId: booking.serviceSnapshot.serviceId, slotId });
+    router.push("/mentors/" + booking.mentorId + "/book?" + params);
   };
 
   return (
@@ -54,7 +59,7 @@ function SlotExpiredContent() {
         {/* Badge */}
         <div className="mb-4">
           <Badge variant="pending" dot>
-            REDIS ATOMIC LOCK EXPIRED
+            Hết hạn giữ chỗ
           </Badge>
         </div>
 
@@ -65,9 +70,9 @@ function SlotExpiredContent() {
 
         {/* Explanation */}
         <p className="text-sm text-[#9BA1B0] leading-relaxed mb-6">
-          Thời hạn giữ chỗ 10 phút trên Redis cho đơn đặt{" "}
+          Thời hạn giữ chỗ cho đơn đặt{" "}
           <span className="font-mono text-[#F5A623]">
-            [{booking ? booking.serviceName : "Khung giờ"}]
+            [{booking ? booking.serviceSnapshot.title : "Khung giờ"}]
           </span>{" "}
           đã kết thúc. Để đảm bảo tính công bằng cho các học viên khác, slot đã được giải phóng trở lại lịch trống.
         </p>
@@ -75,12 +80,12 @@ function SlotExpiredContent() {
         {/* Live Availability */}
         <div className="text-left mb-6">
           <p className="text-xs text-[#5D6474] mb-3">
-            Chọn khung giờ còn trống để khóa lại và tiếp tục thanh toán:
+            Chọn khung giờ còn trống để đặt lại lịch.
           </p>
           <div className="space-y-2">
             {altSlots.length === 0 ? (
               <div className="p-4 rounded-xl border border-white/[0.06] bg-[#0D0E10] text-center text-xs text-[#5D6474]">
-                Hiện không còn slot trống nào trong tuần này.
+                {message}
               </div>
             ) : (
               altSlots.map((slot, idx) => (
@@ -95,10 +100,10 @@ function SlotExpiredContent() {
                   }`}
                 >
                   <span className="font-mono text-xs">
-                    {slotTimeLabel(slot.startMs, slot.endMs)} ({slotDateLabel(slot.startMs)})
+                    {slotTimeLabel(Date.parse(slot.startAtUtc), Date.parse(slot.endAtUtc))} ({slotDateLabel(Date.parse(slot.startAtUtc))})
                   </span>
                   {idx === 0 ? (
-                    <Badge variant="escrow">Khóa lại ngay</Badge>
+                    <Badge variant="escrow">Chọn lịch</Badge>
                   ) : (
                     <Badge variant="neutral">Khả dụng</Badge>
                   )}

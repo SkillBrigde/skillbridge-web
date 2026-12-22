@@ -1,5 +1,5 @@
-import { FeatureUnavailable } from "@/components/layout/FeatureUnavailable";
+import { WalletDashboardView } from "@/features/wallet/views/WalletDashboardView";
 
 export default function MenteeWalletPage() {
-  return <FeatureUnavailable />;
+  return <WalletDashboardView />;
 }

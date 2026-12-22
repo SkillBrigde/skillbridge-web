@@ -1,5 +1,1 @@
-import { FeatureUnavailable } from "@/components/layout/FeatureUnavailable";
-
-export default function MentorWalletPage() {
-  return <FeatureUnavailable />;
-}
+export { default } from "@/features/mentors/views/MentorRevenueWalletView";

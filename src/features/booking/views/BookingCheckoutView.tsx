@@ -19,19 +19,23 @@ import {
   ArrowRight,
   Info,
 } from "lucide-react";
+import { RequireRole } from "@/components/auth/require-role";
+import { useSession } from "@/lib/store";
 import { getBooking } from "@/services/booking.service";
 import { createPayment } from "@/services/payments.service";
-import type { BookingResponse } from "@/types/api";
+import type { BookingResponse, CreatePaymentResponse, PaymentGateway } from "@/types/api";
 
-const VNPAY_TEST_CARD = {
-  bank: "NCB (Ngân hàng Quốc Dân)",
-  cardNumber: "9704198526191432198",
-  cardHolder: "NGUYEN VAN A",
-  issueDate: "07/15",
-  otp: "123456",
-};
+import { QRCodeSVG } from "qrcode.react";
+import { callbackUrls, checkoutState, paymentConfirmed, resolveBooking, statusLabels } from "../checkout";
 
 export function BookingCheckoutView() {
+  const {user} = useSession();
+  return <RequireRole role="mentee" title="Thanh toán đơn đặt lịch">
+    {user && <Checkout key={user.id} userId={user.id} />}
+  </RequireRole>;
+}
+
+function Checkout({userId}: {userId:string}) {
   const params = useParams<{ bookingId: string }>();
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -42,147 +46,100 @@ export function BookingCheckoutView() {
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [gatewayLock,setGatewayLock] = useState<string | null>(null);
   const [paymentTab, setPaymentTab] = useState("vnpay");
-  const [lockRemainingSeconds, setLockRemainingSeconds] = useState(0);
+  const [payOsData, setPayOsData] = useState<CreatePaymentResponse | null>(null);
+  const [expired, setExpired] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [initialSeconds, setInitialSeconds] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  const query = searchParams.toString();
+  const returned = bookingId === "result";
+  const cancelled = bookingId === "cancel" || searchParams.get("cancel") === "true" ||
+    (searchParams.has("vnp_ResponseCode") && searchParams.get("vnp_ResponseCode") !== "00");
 
-  // PayOS info if generated
-  const [payOsData, setPayOsData] = useState<{
-    qrCode?: string;
-    accountNumber?: string;
-    accountName?: string;
-    bin?: string;
-  } | null>(null);
-
-  // Read URL query params from VNPAY return
-  const vnpResponseCode = searchParams.get("vnp_ResponseCode");
-  const returnStatus = searchParams.get("status");
-  const isVnpayReturnSuccess = vnpResponseCode === "00" || returnStatus === "success";
-
-  // Fetch Booking details
   useEffect(() => {
-    if (!bookingId) return;
-    let isMounted = true;
+    let active = true;
+    let timeout: ReturnType<typeof setTimeout>;
+    let attempts = 0;
 
-    getBooking(bookingId)
-      .then((res) => {
-        if (!isMounted) return;
-        setBooking(res);
-      })
-      .catch(() => {
-        if (!isMounted) return;
-        setErrorMsg("Không thể tìm thấy thông tin đơn đặt lịch.");
-      })
-      .finally(() => {
-        if (!isMounted) setLoading(false);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, [bookingId]);
-
-  // Handle return from VNPAY: Poll until confirmed
-  useEffect(() => {
-    if (!bookingId || !isVnpayReturnSuccess) return;
-
-    const timer = setInterval(() => {
-      getBooking(bookingId)
-        .then((b) => {
-          if (b.status === "AwaitingMentor" || b.status === "Confirmed") {
-            setBooking(b);
-            clearInterval(timer);
-          }
-        })
-        .catch(() => {});
-    }, 2500);
-
-    return () => clearInterval(timer);
-  }, [bookingId, isVnpayReturnSuccess]);
-
-  // Update error from return if failed
-  useEffect(() => {
-    if (vnpResponseCode && vnpResponseCode !== "00") {
-      const timer = setTimeout(() => {
-        setErrorMsg("Giao dịch VNPAY không thành công hoặc bạn đã hủy thanh toán.");
-      }, 0);
-      return () => clearTimeout(timer);
-    }
-  }, [vnpResponseCode]);
-
-  // Lock expiry timer
-  useEffect(() => {
-    if (!booking?.heldUntilUtc) return;
-    const expiresAt = new Date(booking.heldUntilUtc).getTime();
-    const update = () => {
-      const diff = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
-      setLockRemainingSeconds(diff);
-    };
-    update();
-    const interval = setInterval(update, 1000);
-    return () => clearInterval(interval);
-  }, [booking?.heldUntilUtc]);
-
-  const handleVnpayPayment = async () => {
-    if (!booking) return;
-    setProcessing(true);
-    setErrorMsg("");
-
-    try {
-      const returnUrl = `${window.location.origin}/checkout/${booking.id}?status=success`;
-      const cancelUrl = `${window.location.origin}/checkout/${booking.id}?status=cancel`;
-
-      const payment = await createPayment({
-        bookingId: booking.id,
-        gateway: "VnPay",
-        amount: booking.totalAmount,
-        returnUrl,
-        cancelUrl,
-        description: `Thanh toan don SB ${booking.bookingCode}`,
-      });
-
-      if (payment.paymentUrl) {
-        window.location.assign(payment.paymentUrl);
-      } else {
-        throw new Error("Không nhận được đường dẫn thanh toán từ cổng VNPAY.");
+    async function load() {
+      try {
+        const id = resolveBooking(bookingId, new URLSearchParams(query), sessionStorage);
+        if (!id) throw new Error("Không tìm thấy giao dịch trong thẻ này. Vui lòng mở lại đơn đặt lịch.");
+        const current = await getBooking(id);
+        if (!active) return;
+        if (current.menteeUserId !== userId) throw new Error("Đơn không thuộc tài khoản này.");
+        const saved = sessionStorage.getItem("sb.gateway." + current.id);
+        if (saved === "vnpay" || saved === "payos") {
+          setGatewayLock(saved);
+          setPaymentTab(saved);
+        }
+        const state = checkoutState(current.status, current.heldUntilUtc, Date.now());
+        setBooking(current);
+        setInitialSeconds(state.remaining);
+        setExpired(state.expired);
+        const poll = (state.payable && ((returned && !cancelled) || !!payOsData)) ||
+          current.status === "Holding";
+        setChecking(poll);
+        if (poll && ++attempts < 60) {
+          timeout = setTimeout(load, 3000);
+        } else if (poll) {
+          setErrorMsg("Chưa có xác nhận từ máy chủ. Hãy tải lại trang để kiểm tra trước khi thanh toán tiếp.");
+        } else {
+          setErrorMsg(cancelled && state.payable ? "Giao dịch đã hủy hoặc chưa hoàn tất." : "");
+        }
+      } catch (error) {
+        if (active) {
+          setChecking(true);
+          setErrorMsg(error instanceof Error ? error.message : "Không thể kiểm tra đơn.");
+        }
+      } finally {
+        if (active) setLoading(false);
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Khởi tạo thanh toán thất bại.";
-      setErrorMsg(msg);
-      setProcessing(false);
     }
-  };
 
-  const handlePayOsPayment = async () => {
-    if (!booking) return;
+    void load();
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+    };
+  }, [bookingId, query, returned, cancelled, payOsData, refresh, userId]);
+
+  async function startPayment(gateway: PaymentGateway) {
+    if (gatewayLock && gateway.toLowerCase() !== gatewayLock) return;
+    if (!booking || processing || checking || !checkoutState(booking.status, booking.heldUntilUtc, Date.now()).payable) return;
     setProcessing(true);
     setErrorMsg("");
-
     try {
-      const returnUrl = `${window.location.origin}/checkout/${booking.id}?status=success`;
-      const cancelUrl = `${window.location.origin}/checkout/${booking.id}?status=cancel`;
-
       const payment = await createPayment({
         bookingId: booking.id,
-        gateway: "PayOS",
+        gateway,
         amount: booking.totalAmount,
-        returnUrl,
-        cancelUrl,
-        description: `Thanh toan don SB ${booking.bookingCode}`,
-      });
-
-      setPayOsData({
-        qrCode: payment.qrCode,
-        accountNumber: payment.accountNumber,
-        accountName: payment.accountName,
-        bin: payment.bin,
-      });
-      setProcessing(false);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Chưa thể khởi tạo cổng PayOS.";
-      setErrorMsg(msg);
+        ...callbackUrls(window.location.origin),
+        description: "Thanh toan don SB " + booking.bookingCode,
+      }, "checkout-" + booking.id + "-" + gateway);
+      if (payment.gateway !== gateway || payment.amount !== booking.totalAmount || payment.currency !== booking.currency || !(Date.parse(payment.expiresAtUtc) > Date.now())) {
+        throw new Error("Thông tin thanh toán không khớp hoặc đã hết hạn. Vui lòng kiểm tra lại đơn.");
+      }
+      setGatewayLock(gateway.toLowerCase());
+      sessionStorage.setItem("sb.gateway." + booking.id, gateway.toLowerCase());
+      sessionStorage.setItem("sb.checkout." + payment.orderCode, booking.id);
+      if (gateway === "PayOS" && payment.qrCode) {
+        setChecking(true);
+        setPayOsData(payment);
+        return;
+      }
+      if (!payment.paymentUrl || new URL(payment.paymentUrl).protocol !== "https:") {
+        throw new Error("Cổng thanh toán chưa trả về đường dẫn hợp lệ.");
+      }
+      window.location.assign(payment.paymentUrl);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : "Không thể khởi tạo thanh toán.");
+    } finally {
       setProcessing(false);
     }
-  };
+  }
 
   if (loading) {
     return (
@@ -197,7 +154,7 @@ export function BookingCheckoutView() {
     return (
       <div className="mx-auto max-w-7xl px-4 py-20">
         <EmptyState
-          title="Không tìm thấy đơn thanh toán"
+          title="Không thể tải đơn thanh toán"
           description={errorMsg || "Đơn thanh toán không tồn tại hoặc đã hết hạn giữ chỗ."}
           action={{
             label: "Xem danh sách lịch học",
@@ -208,17 +165,20 @@ export function BookingCheckoutView() {
     );
   }
 
-  const isConfirmed = booking.status === "AwaitingMentor" || booking.status === "Confirmed";
-  const showSuccessBanner = isConfirmed || isVnpayReturnSuccess;
+  const isConfirmed = paymentConfirmed(booking.status);
+  const canPay = booking.status === "PendingPayment" && !expired && !checking && initialSeconds > 0;
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10">
       {/* ── Countdown Timer Banner ── */}
-      {!isConfirmed && (
+      {booking.status === "PendingPayment" && !expired && initialSeconds > 0 && (
         <CountdownTimer
-          initialSeconds={lockRemainingSeconds || 599}
+          initialSeconds={initialSeconds}
+          slotKey={booking.bookingCode}
+          deadline={booking.heldUntilUtc}
           onExpire={() => {
-            router.push(`/slot-expired?booking=${booking.id}`);
+            setExpired(true);
+            setRefresh((value) => value + 1);
           }}
           className="mb-8"
         />
@@ -227,16 +187,24 @@ export function BookingCheckoutView() {
       {errorMsg && (
         <div className="mb-6">
           <NoticeBanner variant="error" message={errorMsg} />
+          <Button variant="secondary" size="sm" onClick={() => setRefresh(n => n+1)}>Kiểm tra lại đơn</Button>
         </div>
       )}
 
-      {showSuccessBanner && (
+      {expired && (
+        <NoticeBanner variant="warning">
+          Đã hết thời gian giữ chỗ.{" "}
+          <button className="underline" onClick={() => router.push("/slot-expired?booking=" + booking.id)}>Chọn lịch mới</button>
+        </NoticeBanner>
+      )}
+      {checking && !errorMsg && <NoticeBanner variant="info" message="Đang chờ máy chủ xác nhận giao dịch…" />}
+      {isConfirmed && (
         <div className="mb-8 rounded-2xl bg-[#e8f8f0] border border-[#27C98F]/40 p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <CheckCircle2 className="w-8 h-8 text-[#27C98F] flex-shrink-0" />
             <div>
               <h3 className="font-bold text-[#14532d] text-base">
-                Thanh Toán Thành Công! Tiền Đã Được Bảo Vệ Trong Escrow
+                Thanh toán thành công
               </h3>
               <p className="text-xs text-[#166534] mt-0.5">
                 Đơn đặt lịch #{booking.bookingCode} đã chuyển sang trạng thái{" "}
@@ -248,10 +216,10 @@ export function BookingCheckoutView() {
             </div>
           </div>
           <Button
-            onClick={() => router.push("/bookings")}
+            onClick={() => router.push("/bookings/" + booking.id)}
             className="bg-[#27C98F] text-white hover:bg-[#20ab78] px-6 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 flex-shrink-0"
           >
-            Vào Trang Lịch Học <ArrowRight className="w-4 h-4" />
+            Xem chi tiết đơn <ArrowRight className="w-4 h-4" />
           </Button>
         </div>
       )}
@@ -271,11 +239,16 @@ export function BookingCheckoutView() {
 
           <Tabs
             items={[
-              { id: "vnpay", label: "VNPAY Sandbox (ATM Test)" },
+              { id: "vnpay", label: "VNPAY" },
               { id: "payos", label: "PayOS VietQR (NAPAS 24/7)" },
             ]}
             activeId={paymentTab}
-            onChange={setPaymentTab}
+            onChange={tab => {
+              if (processing) return;
+              if (gatewayLock && tab !== gatewayLock) {
+                setErrorMsg("Đơn đã có giao dịch. Hãy tiếp tục với cổng thanh toán đã chọn.");
+              } else setPaymentTab(tab);
+            }}
           />
 
           {paymentTab === "vnpay" && (
@@ -284,44 +257,17 @@ export function BookingCheckoutView() {
                 <Info className="w-5 h-5 text-[var(--sb-purple)] flex-shrink-0 mt-0.5" />
                 <div className="text-xs text-[var(--sb-muted)] leading-relaxed">
                   <p className="font-semibold text-[var(--sb-ink)] mb-1">
-                    Môi Trường Thử Nghiệm VNPAY Sandbox
+                    Thanh toán qua VNPAY
                   </p>
                   <p>
-                    Hệ thống sẽ chuyển hướng bạn sang cổng thanh toán VNPAY chính thức. Bạn có thể sử dụng thông tin thẻ thử nghiệm NCB dưới đây để hoàn tất giao dịch mà không mất phí thật.
+                    Bạn sẽ được chuyển đến VNPAY. Sau khi giao dịch, hãy quay lại đây để kiểm tra trạng thái đơn.
                   </p>
-                </div>
-              </div>
-
-              {/* Test Card Info */}
-              <div className="rounded-xl border border-[var(--sb-line)] bg-[#faf8fc] p-4 text-xs space-y-2 font-mono">
-                <div className="text-[11px] font-sans font-semibold text-[var(--sb-purple)] uppercase tracking-wider mb-2">
-                  Thông Tin Thẻ ATM Test NCB
-                </div>
-                <div className="flex justify-between py-1 border-b border-[var(--sb-line)]">
-                  <span className="text-[var(--sb-muted)] font-sans">Ngân hàng:</span>
-                  <span className="font-bold text-[var(--sb-ink)]">{VNPAY_TEST_CARD.bank}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-[var(--sb-line)]">
-                  <span className="text-[var(--sb-muted)] font-sans">Số thẻ test:</span>
-                  <span className="font-bold text-[var(--sb-purple)]">{VNPAY_TEST_CARD.cardNumber}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-[var(--sb-line)]">
-                  <span className="text-[var(--sb-muted)] font-sans">Tên chủ thẻ:</span>
-                  <span className="text-[var(--sb-ink)]">{VNPAY_TEST_CARD.cardHolder}</span>
-                </div>
-                <div className="flex justify-between py-1 border-b border-[var(--sb-line)]">
-                  <span className="text-[var(--sb-muted)] font-sans">Ngày phát hành:</span>
-                  <span className="text-[var(--sb-ink)]">{VNPAY_TEST_CARD.issueDate}</span>
-                </div>
-                <div className="flex justify-between py-1">
-                  <span className="text-[var(--sb-muted)] font-sans">Mã OTP xác thực:</span>
-                  <span className="font-bold text-[#27C98F]">{VNPAY_TEST_CARD.otp}</span>
                 </div>
               </div>
 
               <Button
-                onClick={handleVnpayPayment}
-                disabled={processing || isConfirmed}
+                onClick={() => startPayment("VnPay")}
+                disabled={processing || !canPay}
                 className="w-full py-3.5 bg-[var(--sb-purple)] text-white hover:bg-[var(--sb-purple)]/90 rounded-xl font-medium text-sm flex items-center justify-center gap-2 shadow-sm"
               >
                 {processing ? (
@@ -333,7 +279,7 @@ export function BookingCheckoutView() {
                   "Đơn Hàng Đã Thanh Toán"
                 ) : (
                   <>
-                    Chuyển Hướng Đến VNPAY Sandbox <ExternalLink className="w-4 h-4" />
+                    Chuyển Hướng Đến VNPAY <ExternalLink className="w-4 h-4" />
                   </>
                 )}
               </Button>
@@ -349,20 +295,15 @@ export function BookingCheckoutView() {
                     Cổng Thanh Toán PayOS VietQR
                   </p>
                   <p>
-                    Chuyển khoản trực tiếp qua ngân hàng bằng mã VietQR tiêu chuẩn NAPAS 24/7. Webhook tự động cập nhật trong 1-2 giây.
+                    Chuyển khoản trực tiếp qua ngân hàng bằng mã VietQR tiêu chuẩn NAPAS 24/7. Trạng thái được cập nhật khi máy chủ xác nhận.
                   </p>
                 </div>
               </div>
 
-              {payOsData?.qrCode ? (
+              {payOsData?.qrCode && !isConfirmed && !expired && booking.status === "PendingPayment" ? (
                 <div className="flex flex-col items-center justify-center p-6 bg-[#faf9f6] rounded-xl border border-[var(--sb-line)]">
                   <div className="w-48 h-48 bg-white p-2 rounded-xl border border-[var(--sb-line)] flex items-center justify-center mb-4">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={payOsData.qrCode}
-                      alt="VietQR PayOS"
-                      className="w-full h-full object-contain"
-                    />
+                    <QRCodeSVG value={payOsData.qrCode} marginSize={4} className="w-full h-full" />
                   </div>
                   <div className="text-xs font-mono text-center space-y-1 text-[var(--sb-ink)]">
                     <p>Số TK: <strong>{payOsData.accountNumber}</strong></p>
@@ -372,8 +313,8 @@ export function BookingCheckoutView() {
               ) : (
                 <div className="text-center py-6">
                   <Button
-                    onClick={handlePayOsPayment}
-                    disabled={processing || isConfirmed}
+                    onClick={() => startPayment("PayOS")}
+                    disabled={processing || !canPay}
                     className="py-3 px-6 bg-[var(--sb-purple)] text-white hover:bg-[var(--sb-purple)]/90 rounded-xl font-medium text-xs flex items-center gap-2 mx-auto"
                   >
                     {processing ? (
@@ -412,18 +353,12 @@ export function BookingCheckoutView() {
               </div>
               <div className="flex justify-between">
                 <span className="text-[var(--sb-muted)]">Thời lượng:</span>
-                <span className="font-semibold">{booking.serviceSnapshot.sessionDurationMinutes} phút / buổi</span>
+                <span className="font-semibold">{booking.serviceSnapshot.durationMinutes} phút / buổi</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[var(--sb-muted)]">Trạng thái:</span>
                 <span className="font-semibold text-[var(--sb-purple)]">
-                  {booking.status === "Holding"
-                    ? "Đang giữ chỗ (10p)"
-                    : booking.status === "Confirmed"
-                    ? "Đã xác nhận"
-                    : booking.status === "AwaitingMentor"
-                    ? "Chờ mentor duyệt"
-                    : booking.status}
+                  {statusLabels[booking.status]}
                 </span>
               </div>
             </div>
@@ -439,7 +374,8 @@ export function BookingCheckoutView() {
             </div>
           </Card>
 
-          <EscrowShield />
+          <EscrowShield description="Theo dõi khoản ký quỹ và trạng thái xử lý trong chi tiết đơn." />
+          <Button variant="secondary" onClick={() => router.push("/bookings/" + booking.id)}>Chi tiết đơn và ký quỹ</Button>
         </div>
       </div>
     </div>

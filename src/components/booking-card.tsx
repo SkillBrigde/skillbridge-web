@@ -16,6 +16,7 @@ export interface BookingCardProps {
   /** Booking code, e.g. "#SB-2026-98124" */
   bookingCode: string;
   status: BookingStatus;
+  statusLabel?: string;
   /** Mentor name */
   mentorName: string;
   mentorAvatar?: string;
@@ -39,6 +40,7 @@ import { getBookingStatusInfo } from "@/lib/domain";
 export function BookingCard({
   bookingCode,
   status,
+  statusLabel,
   mentorName,
   mentorAvatar,
   service,
@@ -70,9 +72,9 @@ export function BookingCard({
     >
       {/* Header: Code + Status */}
       <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
-        <span className="text-xs font-mono text-[#5D6474]">{bookingCode}</span>
+        <span className="text-xs font-mono break-all text-[#9BA1B0]">{bookingCode}</span>
         <Badge variant={statusInfo.variant} dot>
-          {statusInfo.label}
+          {statusLabel ?? statusInfo.label}
           {countdown && ` (${countdown})`}
         </Badge>
       </div>

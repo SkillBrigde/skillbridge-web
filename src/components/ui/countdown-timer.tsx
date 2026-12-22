@@ -8,41 +8,36 @@ export interface CountdownTimerProps {
   initialSeconds?: number;
   onExpire?: () => void;
   className?: string;
-  slotKey?: string;
+  slotKey: string;
+  deadline: string;
 }
 
 export function CountdownTimer({
   initialSeconds = 600,
   onExpire,
   className,
-  slotKey = "lock:slot:session_88192",
+  slotKey,
+  deadline,
 }: CountdownTimerProps) {
   const [secondsLeft, setSecondsLeft] = React.useState(initialSeconds);
 
+  const expire = React.useEffectEvent(() => onExpire?.());
   React.useEffect(() => {
-    if (secondsLeft <= 0) {
-      onExpire?.();
-      return;
-    }
-
     const interval = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          onExpire?.();
-          return 0;
-        }
-        return prev - 1;
-      });
+      const left = Math.max(0, Math.ceil((Date.parse(deadline) - Date.now()) / 1000));
+      setSecondsLeft(left);
+      if (left === 0) {
+        clearInterval(interval);
+        expire();
+      }
     }, 1000);
-
     return () => clearInterval(interval);
-  }, [secondsLeft, onExpire]);
+  }, [deadline]);
 
   const minutes = Math.floor(secondsLeft / 60);
   const seconds = secondsLeft % 60;
   const formattedTime = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-  const percentLeft = (secondsLeft / initialSeconds) * 100;
+  const percentLeft = Math.min(100, (secondsLeft / 600) * 100);
 
   return (
     <div
@@ -65,14 +60,14 @@ export function CountdownTimer({
           <div>
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-mono uppercase tracking-wider text-[#F5A623] font-semibold">
-                REDIS LOCK: EX {initialSeconds}
+                Đang giữ chỗ
               </span>
               <span className="text-[11px] font-mono text-[#5D6474]">
-                KEY: {slotKey}
+                {slotKey}
               </span>
             </div>
             <p className="text-xs text-[#9BA1B0]">
-              Khóa độc quyền slot qua Redis — Slot sẽ giải phóng nếu không thanh toán kịp
+              Vui lòng thanh toán trước khi hết thời gian giữ chỗ.
             </p>
           </div>
         </div>

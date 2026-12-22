@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams, useParams } from "next/navigation";
 import {
@@ -25,7 +25,7 @@ import { useSession } from "@/lib/store";
 import {
   getPublicMentorProfile,
   getMentorService,
-  getMentorSlots,
+  availableMentorSlots,
   createBooking,
 } from "@/services";
 import type {
@@ -45,7 +45,8 @@ export function BookingWizardView() {
 
   const [mentor, setMentor] = useState<PublicMentorProfileResponse | null>(null);
   const [service, setService] = useState<MentorServiceResponse | null>(null);
-  const [slots, setSlots] = useState<AvailabilitySlotResponse[]>([]);
+  const attempt = useRef<{ payload: string; key: string } | null>(null);
+  const [availableSlots, setSlots] = useState<AvailabilitySlotResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -68,22 +69,25 @@ export function BookingWizardView() {
       .split("T")[0];
 
     Promise.all([
-      getPublicMentorProfile(mentorId).catch(() => null),
-      getMentorService(serviceId).catch(() => null),
-      getMentorSlots(mentorId, startDate, endDate).catch(() => ({ items: [] })),
+      getPublicMentorProfile(mentorId),
+      getMentorService(serviceId),
+      availableMentorSlots(mentorId, startDate, endDate),
     ])
       .then(([mentorRes, serviceRes, slotsRes]) => {
         if (!isMounted) return;
-        if (!mentorRes || !serviceRes) {
+        if (!mentorRes || !serviceRes || serviceRes.mentorId !== mentorRes.id) {
           setErrorMessage("Không tìm thấy thông tin chuyên gia hoặc gói dịch vụ.");
         } else {
           setMentor(mentorRes);
           setService(serviceRes);
-          setSlots(slotsRes?.items ?? []);
+          const matching = slotsRes.filter(slot => Date.parse(slot.startAtUtc) > Date.now() + 600000 && Date.parse(slot.endAtUtc) - Date.parse(slot.startAtUtc) === serviceRes.durationMinutes * 60000);
+          setSlots(matching);
+          const preferred = searchParams.get("slotId");
+          setSelectedSlotIds(preferred && matching.some((slot) => slot.id === preferred) ? [preferred] : []);
         }
       })
-      .catch(() => {
-        if (isMounted) setErrorMessage("Không thể kết nối đến máy chủ.");
+      .catch((err) => {
+        if (isMounted) setErrorMessage(err.message);
       })
       .finally(() => {
         if (isMounted) setLoading(false);
@@ -92,13 +96,10 @@ export function BookingWizardView() {
     return () => {
       isMounted = false;
     };
-  }, [mentorId, serviceId]);
+  }, [mentorId, serviceId, searchParams]);
 
   const requiredSlotsCount = service?.totalSessions ?? 1;
 
-  const availableSlots = useMemo(() => {
-    return slots.filter((s) => s.status === "Available");
-  }, [slots]);
 
   const handleToggleSlot = (slotId: string) => {
     if (selectedSlotIds.includes(slotId)) {
@@ -127,7 +128,11 @@ export function BookingWizardView() {
       return;
     }
 
-    if (!service) return;
+    if (!service || submitting) return;
+    if (session.role !== "mentee") {
+      setErrorMessage("Vui lòng sử dụng tài khoản học viên để đặt lịch.");
+      return;
+    }
 
     if (selectedSlotIds.length !== requiredSlotsCount) {
       setErrorMessage(`Vui lòng chọn đủ ${requiredSlotsCount} khung giờ cho gói này.`);
@@ -144,34 +149,29 @@ export function BookingWizardView() {
       return;
     }
 
-    // Validate links: must be valid URLs if provided
-    if (attachedLinks.trim()) {
-      const urls = attachedLinks
-        .split(/[\n,]/)
-        .map((u) => u.trim())
-        .filter(Boolean);
-      for (const u of urls) {
-        if (!u.startsWith("http://") && !u.startsWith("https://")) {
-          setErrorMessage(`Link "${u}" không hợp lệ. Phải bắt đầu bằng http:// hoặc https://`);
-          return;
-        }
-      }
+    const urls = attachedLinks.split(/[\n,]/).map((link) => link.trim()).filter(Boolean);
+    if (!urls.length || urls.length > 10 || urls.some((url) => !/^https?:\/\//i.test(url) || !URL.canParse(url))) {
+      setErrorMessage("Vui lòng cung cấp từ 1 đến 10 đường dẫn HTTP hoặc HTTPS hợp lệ.");
+      return;
     }
 
     try {
       setSubmitting(true);
-      const booking = await createBooking({
+      const request = {
         serviceId: service.id,
         serviceVersion: service.version,
         slotIds: selectedSlotIds,
         intakeForm: {
           coreQuestion: coreQuestion.trim(),
-          attachedLinks: attachedLinks.trim() || "https://skillbridge.vn",
+          attachedLinks: urls.join(", "),
           targetGoals: targetGoals.trim(),
         },
-      });
-
-      // Atomically locked for 10 minutes -> Redirect to checkout!
+      };
+      const payload = JSON.stringify(request);
+      if (attempt.current?.payload !== payload) {
+        attempt.current = { payload, key: crypto.randomUUID() };
+      }
+      const booking = await createBooking(request, attempt.current.key);
       router.push(`/checkout/${booking.id}`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Không thể tạo đơn đặt chỗ. Vui lòng thử lại.";
@@ -181,7 +181,7 @@ export function BookingWizardView() {
     }
   };
 
-  if (loading) {
+  if (loading && serviceId) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[50vh] gap-3 text-[var(--sb-muted)]">
         <Loader2 className="w-6 h-6 animate-spin text-[var(--sb-purple)]" />
@@ -194,7 +194,7 @@ export function BookingWizardView() {
     return (
       <div className="mx-auto max-w-3xl px-4 py-20">
         <EmptyState
-          title="Không tìm thấy thông tin"
+          title="Không thể tải thông tin đặt lịch"
           description={errorMessage || "Dịch vụ hoặc chuyên gia không tồn tại."}
           action={{
             label: "Quay lại danh sách chuyên gia",
@@ -214,7 +214,7 @@ export function BookingWizardView() {
           className="inline-flex items-center gap-1.5 text-xs text-[var(--sb-muted)] hover:text-[var(--sb-ink)] transition-colors"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          Quay lại hồ sơ {mentor.fullName}
+          Quay lại hồ sơ {mentor.fullName || mentor.headline}
         </Link>
       </div>
 
@@ -223,7 +223,7 @@ export function BookingWizardView() {
           Khảo Sát & Đặt Lịch
         </span>
         <h1 className="text-3xl font-bold text-[var(--sb-ink)] mt-1">
-          Đặt Gói Dịch Vụ Với {mentor.fullName}
+          Đặt Gói Dịch Vụ Với {mentor.fullName || mentor.headline}
         </h1>
         <p className="text-sm text-[var(--sb-muted)] mt-1">
           Chọn khung giờ phù hợp và cung cấp mục tiêu để buổi mentoring đạt hiệu quả cao nhất.
@@ -242,7 +242,7 @@ export function BookingWizardView() {
           </span>
           <h2 className="text-xl font-bold text-[var(--sb-ink)] mt-2">{service.title}</h2>
           <p className="text-xs text-[var(--sb-muted)] mt-1">
-            {service.description || "Gói dịch vụ kèm cam kết đầu ra rõ ràng."}
+            {service.description}
           </p>
           <div className="flex items-center gap-4 text-xs text-[var(--sb-ink)] mt-3">
             <span className="flex items-center gap-1">
@@ -287,14 +287,14 @@ export function BookingWizardView() {
 
           {availableSlots.length === 0 ? (
             <div className="text-center py-8 text-sm text-[var(--sb-muted)] bg-[#faf9f6] rounded-xl border border-dashed border-[var(--sb-line)]">
-              Mentor hiện chưa có lịch rảnh trong 30 ngày tới. Vui lòng liên hệ lại sau.
+              Chưa có khung giờ phù hợp với thời lượng gói trong 30 ngày tới. Vui lòng liên hệ lại sau.
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
               {availableSlots.map((slot) => {
                 const isSelected = selectedSlotIds.includes(slot.id);
-                const startDate = new Date(slot.startUtc);
-                const endDate = new Date(slot.endUtc);
+                const startDate = new Date(slot.startAtUtc);
+                const endDate = new Date(slot.endAtUtc);
 
                 const dateStr = startDate.toLocaleDateString("vi-VN", {
                   weekday: "short",
@@ -362,12 +362,14 @@ export function BookingWizardView() {
           <div>
             <label className="block text-xs font-semibold text-[var(--sb-ink)] mb-1.5 flex items-center gap-1.5">
               <LinkIcon className="w-3.5 h-3.5 text-[var(--sb-purple)]" />
-              Câu hỏi 2: Link tài liệu liên quan (GitHub Repo, CV, Slide, Figma...)
+              Câu hỏi 2: Link tài liệu liên quan (GitHub Repo, CV, Slide, Figma...) *
             </label>
             <p className="text-[11px] text-[var(--sb-muted)] mb-2">
               Các đường dẫn HTTP/HTTPS phân cách nhau bởi dấu phẩy hoặc xuống dòng.
             </p>
             <Input
+              required
+              maxLength={4000}
               value={attachedLinks}
               onChange={(e) => setAttachedLinks(e.target.value)}
               placeholder="https://github.com/your-username/project, https://drive.google.com/..."
@@ -409,7 +411,7 @@ export function BookingWizardView() {
                 Bảo Vệ Tiền Học Qua Két Ký Quỹ Escrow
               </p>
               <p className="mt-0.5">
-                Khi tạo đơn, slot được khóa 10 phút. Tiền được giữ an toàn trong Escrow và chỉ giải ngân sau khi buổi học hoàn tất.
+                Khi tạo đơn, slot được khóa 10 phút. Bạn có thể theo dõi trạng thái ký quỹ trong chi tiết đơn.
               </p>
             </div>
           </div>
