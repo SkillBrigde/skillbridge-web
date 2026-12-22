@@ -25,7 +25,7 @@ export interface WithdrawRequest {
   amount: number;
   bankCode: string;
   accountNumber: string;
-  accountHolder: string;
+  accountName: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -39,45 +39,50 @@ export interface CreatePaymentResponse {
   amount: number;
   currency: string;
   paymentUrl: string;
-  /** PayOS only — Base64 QR code image. */
-  qrCode?: string;
+  /** PayOS only — VietQR payload. */
+  qrCode?: string | null;
   /** PayOS only — bank account number for manual transfer. */
-  accountNumber?: string;
+  accountNumber?: string | null;
   /** PayOS only — account holder name. */
-  accountName?: string;
+  accountName?: string | null;
   /** PayOS only — bank BIN code. */
-  bin?: string;
+  bin?: string | null;
   expiresAtUtc: string;
 }
 
 export interface WalletResponse {
+  id: string;
+  userId: string;
+  currency: string;
   balance: number;
   availableBalance: number;
   heldBalance: number;
   disbursementLocked: boolean;
+  createdAtUtc: string;
+  updatedAtUtc: string;
 }
 
 export interface WalletTransactionResponse {
   id: string;
+  walletId: string;
   type: string;
   amount: number;
   balanceBefore: number;
   balanceAfter: number;
-  description: string;
-  bookingId?: string;
+  referenceId: string;
+  referenceType: string;
   createdAtUtc: string;
 }
 
 export interface EscrowResponse {
+  id: string;
   bookingId: string;
-  status: "Holding" | "Released" | "Refunded" | "ReviewRequired";
-  heldAmount: number;
+  status: "Holding" | "ReviewRequired";
+  totalAmount: number;
   currency: string;
-  /** null until disbursement policy is finalized. */
-  platformFeeAmount?: number | null;
-  /** null until disbursement policy is finalized. */
-  mentorNetAmount?: number | null;
-  /** null until disbursement policy is finalized. */
-  releasedAtUtc?: string | null;
+  platformFeeAmount: number | null;
+  mentorNetAmount: number | null;
+  releasedAtUtc: string | null;
   createdAtUtc: string;
+  disbursementLocked: boolean;
 }

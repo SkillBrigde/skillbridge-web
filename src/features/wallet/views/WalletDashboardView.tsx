@@ -1,236 +1,125 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import {
-  Button,
-  Modal,
-  Input,
-  NoticeBanner,
-} from "@/components/ui";
+import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { Banknote, Clock, ShieldCheck, Wallet } from "lucide-react";
+import { Button, Input, Modal, NoticeBanner } from "@/components/ui";
 import { StatCard } from "@/components/ui/stat-card";
 import { RequireRole } from "@/components/auth/require-role";
+import { useSession } from "@/lib/store";
+import { allPages, message } from "@/lib/api-results";
+import { getWallet, getWalletTransactions, getPayouts, requestWithdraw } from "@/services";
+import type { WalletResponse, WalletTransactionResponse } from "@/types/api";
+import { amount } from "@/features/booking/orders";
 import { WalletTransactionTable } from "../components/WalletTransactionTable";
-import { useAppState, useSession, actions, menteeEscrowSummary } from "@/lib/store";
-import { vnd } from "@/lib/domain";
-import { Wallet, ArrowDownToLine, ArrowUpFromLine, ShieldCheck, Clock } from "lucide-react";
 
-export function WalletDashboardView() {
-  const state = useAppState();
-  const session = useSession();
-
-  const [depositModalOpen, setDepositModalOpen] = useState(false);
-  const [depositAmount, setDepositAmount] = useState(1_000_000);
-  const [depositGateway, setDepositGateway] = useState<"PayOS" | "VNPAY">("PayOS");
-  const [depositSuccess, setDepositSuccess] = useState(false);
-  const [filterType, setFilterType] = useState("all");
-
-  const userId = session.user?.id || "";
-  const summary = useMemo(() => menteeEscrowSummary(state, userId), [state, userId]);
-
-  const ledgerEntries = useMemo(() => {
-    return state.ledger
-      .filter((e) => e.menteeId === userId)
-      .filter((e) => {
-        if (filterType === "all") return true;
-        if (filterType === "deposit") return e.type === "Deposit";
-        if (filterType === "escrow") return e.type.includes("Escrow");
-        return true;
-      })
-      .sort((a, b) => b.ts - a.ts);
-  }, [state.ledger, userId, filterType]);
-
-  const handleDeposit = () => {
-    if (depositAmount <= 0) return;
-    const res = actions.deposit(depositAmount, depositGateway);
-    if (res.ok) {
-      setDepositSuccess(true);
-      setTimeout(() => {
-        setDepositSuccess(false);
-        setDepositModalOpen(false);
-      }, 1200);
-    }
-  };
-
-  return (
-    <RequireRole role="mentee" title="Ví Cá Nhân &amp; Escrow" description="Đăng nhập để xem số dư và lịch sử giao dịch ký quỹ.">
-      <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-10">
-        {/* ── Header ── */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
-          <div>
-            <h1 className="text-2xl font-bold text-[#F0F2F5] tracking-tight">
-              Ví Cá Nhân &amp; Lịch Sử Ký Quỹ
-            </h1>
-            <p className="text-xs text-[#9BA1B0] mt-1">
-              Quản lý số dư, tiền nạp và theo dõi các khoản bảo chứng học phí 100% qua Smart Escrow
-            </p>
-          </div>
-          <Button variant="primary" onClick={() => setDepositModalOpen(true)}>
-            <ArrowDownToLine className="h-4 w-4" />
-            Nạp Tiền Vào Ví
-          </Button>
-        </div>
-
-        {/* ── Top Metrics ── */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10">
-          <StatCard
-            label="Số dư ví khả dụng"
-            value={vnd(session.wallet)}
-            icon={<Wallet className="h-4 w-4" />}
-            variant="emerald"
-            sublabel="Có thể dùng đặt lịch tức thì"
-          />
-          <StatCard
-            label="Tiền đang ký quỹ (Escrow Locked)"
-            value={vnd(summary.holding)}
-            icon={<ShieldCheck className="h-4 w-4" />}
-            variant="amber"
-            sublabel="Đang giữ an toàn trong Vault"
-          />
-          <StatCard
-            label="Tổng tiền đã chi tiêu"
-            value={vnd(summary.spent)}
-            icon={<ArrowUpFromLine className="h-4 w-4" />}
-            variant="default"
-            sublabel="Đã hoàn tất nghiệm thu"
-          />
-        </div>
-
-        {/* ── Transaction Ledger Table ── */}
-        <section>
-          <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-            <h2 className="text-sm font-semibold text-[#F0F2F5] flex items-center gap-2">
-              <Clock className="h-4 w-4 text-[#5E6AD2]" />
-              Sổ Cái Giao Dịch ({ledgerEntries.length})
-            </h2>
-
-            {/* Filter pills */}
-            <div className="flex gap-1.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setFilterType("all")}
-                className={`px-2.5 py-1 rounded-lg border text-xs transition-colors ${
-                  filterType === "all"
-                    ? "bg-[#1F2022] text-[#F0F2F5] border-white/[0.14]"
-                    : "bg-[#0D0E10] text-[#9BA1B0] border-white/[0.06]"
-                }`}
-              >
-                Tất cả
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterType("deposit")}
-                className={`px-2.5 py-1 rounded-lg border text-xs transition-colors ${
-                  filterType === "deposit"
-                    ? "bg-[#1F2022] text-[#F0F2F5] border-white/[0.14]"
-                    : "bg-[#0D0E10] text-[#9BA1B0] border-white/[0.06]"
-                }`}
-              >
-                Nạp tiền
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterType("escrow")}
-                className={`px-2.5 py-1 rounded-lg border text-xs transition-colors ${
-                  filterType === "escrow"
-                    ? "bg-[#1F2022] text-[#F0F2F5] border-white/[0.14]"
-                    : "bg-[#0D0E10] text-[#9BA1B0] border-white/[0.06]"
-                }`}
-              >
-                Escrow
-              </button>
-            </div>
-          </div>
-
-          <WalletTransactionTable entries={ledgerEntries} />
-        </section>
-
-        {/* Deposit Modal */}
-        <Modal
-          isOpen={depositModalOpen}
-          onClose={() => setDepositModalOpen(false)}
-          title="Nạp Tiền Vào Ví Escrow"
-        >
-          <div className="space-y-4 py-2">
-            {depositSuccess ? (
-              <NoticeBanner
-                variant="success"
-                message={`Đã nạp thành công ${vnd(depositAmount)} vào ví SkillBridge!`}
-              />
-            ) : (
-              <>
-                <div>
-                  <label className="block text-xs font-medium text-[#9BA1B0] mb-2">
-                    Chọn nhanh số tiền nạp:
-                  </label>
-                  <div className="grid grid-cols-4 gap-2 mb-3">
-                    {[500_000, 1_000_000, 2_000_000, 5_000_000].map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        onClick={() => setDepositAmount(amt)}
-                        className={`rounded-lg py-2 text-xs font-mono font-medium border transition-colors ${
-                          depositAmount === amt
-                            ? "bg-[#5E6AD2]/20 border-[#5E6AD2] text-white"
-                            : "bg-[#0D0E10] border-white/[0.08] text-[#9BA1B0] hover:text-white"
-                        }`}
-                      >
-                        {vnd(amt)}
-                      </button>
-                    ))}
-                  </div>
-                  <Input
-                    type="number"
-                    value={depositAmount}
-                    onChange={(e) => setDepositAmount(Number(e.target.value))}
-                    className="font-mono text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[#9BA1B0] mb-2">
-                    Cổng thanh toán demo:
-                  </label>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setDepositGateway("PayOS")}
-                      className={`flex items-center justify-center gap-2 p-3 rounded-xl border text-xs font-medium transition-colors ${
-                        depositGateway === "PayOS"
-                          ? "bg-[#27C98F]/15 border-[#27C98F] text-[#27C98F]"
-                          : "bg-[#0D0E10] border-white/[0.08] text-[#9BA1B0]"
-                      }`}
-                    >
-                      PayOS VietQR
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDepositGateway("VNPAY")}
-                      className={`flex items-center justify-center gap-2 p-3 rounded-xl border text-xs font-medium transition-colors ${
-                        depositGateway === "VNPAY"
-                          ? "bg-[#5E6AD2]/15 border-[#5E6AD2] text-[#7C87ED]"
-                          : "bg-[#0D0E10] border-white/[0.08] text-[#9BA1B0]"
-                      }`}
-                    >
-                      VNPAY Sandbox
-                    </button>
-                  </div>
-                </div>
-
-                <Button
-                  variant="primary"
-                  className="w-full mt-4"
-                  size="lg"
-                  onClick={handleDeposit}
-                >
-                  Xác Nhận Nạp {vnd(depositAmount)}
-                </Button>
-              </>
-            )}
-          </div>
-        </Modal>
-      </div>
-    </RequireRole>
-  );
+export function WalletDashboardView({mentor = false}: {mentor?: boolean}) {
+  const {user} = useSession();
+  return <RequireRole role={mentor ? "mentor" : "mentee"} title={mentor ? "Ví doanh thu mentor" : "Ví cá nhân"}>
+    {user && <WalletContent key={user.id} mentor={mentor} />}
+  </RequireRole>;
 }
 
-export { WalletDashboardView as default };
+function WalletContent({mentor}: {mentor:boolean}) {
+  const [wallet,setWallet] = useState<WalletResponse>();
+  const [rows,setRows] = useState<WalletTransactionResponse[]>([]);
+  const [payouts,setPayouts] = useState<number>();
+  const [error,setError] = useState("");
+  const [notice,setNotice] = useState("");
+  const [refresh,setRefresh] = useState(0);
+  const [show,setShow] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const [page,setPage] = useState(1);
+  const [filter,setFilter] = useState("all");
+  const [formError,setFormError] = useState("");
+  useEffect(() => {
+    let active = true;
+    Promise.all([getWallet(), allPages(getWalletTransactions), mentor ? getPayouts({page:1,pageSize:1}) : null])
+      .then(([data,items,requests]) => {
+        if (!active) return;
+        setWallet(data);
+        setRows(items);
+        setPayouts(requests?.totalCount);
+      }).catch(e => { if (active) setError(message(e)); });
+    return () => {active=false;};
+  },[mentor,refresh]);
+
+  if (error) return <div className="sb-page-state">
+    <NoticeBanner variant="error" message={error} />
+    <Button onClick={() => {setError("");setWallet(undefined);setRefresh(n=>n+1);}}>Thử lại</Button>
+  </div>;
+  if (!wallet) return <div className="sb-page-state">Đang tải ví…</div>;
+  const locked = wallet.disbursementLocked !== false || wallet.availableBalance <= 0;
+  const entries = rows.filter(row => filter === "all" || row.type === filter);
+
+  async function withdraw(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!mentor || locked || busy || !wallet) return;
+    const data = new FormData(event.currentTarget);
+    setBusy(true);
+    setFormError("");
+    try {
+      await requestWithdraw({
+        amount:Number(data.get("amount")), bankCode:String(data.get("bank")).trim(),
+        accountNumber:String(data.get("account")).trim(), accountName:String(data.get("name")).trim(),
+      });
+      setShow(false);
+      setNotice("Đã gửi yêu cầu rút tiền.");
+      setWallet(undefined);
+      setRefresh(n=>n+1);
+    } catch(e) {setFormError(message(e));}
+    finally {setBusy(false);}
+  }
+
+  return <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-10">
+    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">{mentor ? "Ví Doanh Thu & Thù Lao Mentor" : "Ví Cá Nhân & Lịch Sử Ký Quỹ"}</h1>
+        <p className="text-xs text-[#9BA1B0] mt-1">Số dư và lịch sử giao dịch của tài khoản</p>
+      </div>
+      {mentor ? <Button disabled={locked} onClick={() => setShow(true)}><Banknote size={16}/> Rút thù lao</Button> :
+        <Link className="sb-button sb-button-small" href="/bookings">Xem đơn đặt lịch</Link>}
+    </div>
+    {notice && <NoticeBanner variant="success" message={notice} />}
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10">
+      <StatCard label="Số dư ví khả dụng" value={amount(wallet.availableBalance,wallet.currency)} icon={<Wallet size={16}/>} variant="emerald" />
+      <StatCard label="Tiền đang ký quỹ" value={amount(wallet.heldBalance,wallet.currency)} icon={<ShieldCheck size={16}/>} variant="amber" />
+      <StatCard label={mentor ? "Yêu cầu rút tiền" : "Số dư ví"} value={mentor ? payouts : amount(wallet.balance,wallet.currency)} icon={<Clock size={16}/>} />
+    </div>
+    {mentor && <div className="flex items-center gap-3 p-4 rounded-xl bg-[#14171D] border border-white/[0.08] mb-8">
+      <Banknote className="text-[#27C98F]" />
+      <div className="flex-1 text-sm text-[#F0F2F5]">
+        Rút thù lao về tài khoản ngân hàng
+        <p className="text-xs text-[#9BA1B0]">{wallet.disbursementLocked ? "Hệ thống đang khóa giải ngân và rút tiền." :
+          locked ? "Chưa có số dư khả dụng." : "Kiểm tra thông tin ngân hàng trước khi gửi."}</p>
+      </div>
+      <Button size="sm" disabled={locked} onClick={() => setShow(true)}>Rút tiền</Button>
+    </div>}
+    <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
+      <h2 className="text-sm font-semibold">Sổ Cái Giao Dịch ({entries.length})</h2>
+      <div className="flex gap-2">
+        {["all",...new Set(rows.map(row=>row.type))].map(type =>
+          <Button size="sm" key={type} variant={type===filter ? "primary" : "secondary"} onClick={() => {setFilter(type);setPage(1);}}>
+            {type==="all" ? "Tất cả" : type==="GatewayEscrowHold" ? "Ký quỹ" : type}
+          </Button>)}
+      </div>
+    </div>
+    <WalletTransactionTable entries={entries.slice((page-1)*10,page*10)} currency={wallet.currency} />
+    {entries.length>10 && <div className="mt-4 flex gap-3 justify-center">
+      <Button disabled={page===1} onClick={() => setPage(page-1)}>Trang trước</Button>
+      <Button disabled={page*10>=entries.length} onClick={() => setPage(page+1)}>Trang sau</Button>
+    </div>}
+    {show && !locked && <Modal isOpen onClose={() => {if (!busy) setShow(false);}} title="Rút thù lao về tài khoản ngân hàng">
+      <form onSubmit={withdraw} className="space-y-3">
+        <Input type="number" required min={1} max={Math.min(wallet.availableBalance,1000000000)} name="amount" placeholder="Số tiền" />
+        <Input required name="bank" pattern="[a-zA-Z0-9]{1,20}" placeholder="Mã ngân hàng" />
+        <Input required name="account" pattern="[0-9]{6,34}" placeholder="Số tài khoản" />
+        <Input required name="name" maxLength={100} placeholder="Tên chủ tài khoản" />
+        {formError && <NoticeBanner variant="error" message={formError} />}
+        <Button disabled={busy}>Xác nhận yêu cầu rút tiền</Button>
+      </form>
+    </Modal>}
+  </div>;
+}
+
+export default WalletDashboardView;

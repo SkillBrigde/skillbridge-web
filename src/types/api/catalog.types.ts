@@ -11,25 +11,35 @@
 export interface CategoryResponse {
   id: string;
   name: string;
-  description: string;
-  parentId?: string;
-  displayOrder: number;
+  slug: string;
+  description: string | null;
+  parentId?: string | null;
+  iconUrl?: string | null;
+  sortOrder: number;
   isActive: boolean;
+  createdAtUtc: string;
   children?: CategoryResponse[];
+}
+
+export interface CategoryDetailsResponse extends Omit<CategoryResponse, "children"> {
+  skills: TagResponse[];
 }
 
 export interface CreateCategoryRequest {
   name: string;
-  description: string;
-  parentId?: string;
-  displayOrder?: number;
+  description?: string | null;
+  parentId?: string | null;
+  iconUrl?: string | null;
+  sortOrder?: number;
 }
 
 export interface UpdateCategoryRequest {
   name: string;
-  description: string;
-  parentId?: string;
-  displayOrder?: number;
+  description?: string | null;
+  parentId?: string | null;
+  iconUrl?: string | null;
+  sortOrder?: number;
+  isActive: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -39,24 +49,29 @@ export interface UpdateCategoryRequest {
 export interface SkillResponse {
   id: string;
   name: string;
-  description: string;
+  description: string | null;
   categoryId: string;
-  categoryName: string;
+  slug: string;
   isActive: boolean;
+  createdAtUtc: string;
+}
+
+export interface SkillDetailsResponse extends SkillResponse {
   tags: TagResponse[];
 }
 
 export interface CreateSkillRequest {
   name: string;
-  description: string;
+  description?: string | null;
   categoryId: string;
   tagIds?: string[];
 }
 
 export interface UpdateSkillRequest {
   name: string;
-  description: string;
+  description?: string | null;
   categoryId: string;
+  isActive: boolean;
   tagIds?: string[];
 }
 
@@ -67,6 +82,7 @@ export interface UpdateSkillRequest {
 export interface TagResponse {
   id: string;
   name: string;
+  slug?: string;
 }
 
 export interface CreateTagRequest {
@@ -105,8 +121,8 @@ export interface MentorServiceRequest {
   serviceType: ServiceType;
   durationMinutes: number;
   price: number;
-  currency?: string;
+  currency: string;
   totalSessions: number;
   deliverables: string;
-  isActive?: boolean;
+  isActive: boolean;
 }

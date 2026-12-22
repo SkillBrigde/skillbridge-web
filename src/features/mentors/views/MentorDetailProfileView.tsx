@@ -18,6 +18,7 @@ import {
   ArrowLeft,
   Loader2,
 } from "lucide-react";
+import { allPages } from "@/lib/api-results";
 import { useSession } from "@/lib/store";
 import {
   getPublicMentorProfile,
@@ -44,33 +45,34 @@ export function MentorDetailProfileView() {
   const [summary, setSummary] = useState<ReviewSummaryResponse | null>(null);
   const [reviews, setReviews] = useState<PublicReviewResponse[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
+  const [missingSections, setMissingSections] = useState<string[]>([]);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!mentorId) return;
     let isMounted = true;
 
+    const missing: string[] = [];
     Promise.all([
-      getPublicMentorProfile(mentorId).catch(() => null),
-      getMentorServices(mentorId).catch(() => ({ items: [] })),
-      getMentorReviewSummary(mentorId).catch(() => null),
-      getMentorReviews(mentorId, { page: 1, pageSize: 10 }).catch(() => ({
-        items: [],
-      })),
+      getPublicMentorProfile(mentorId),
+      getMentorServices(mentorId).catch(() => { missing.push("gói dịch vụ"); return null; }),
+      getMentorReviewSummary(mentorId).catch(() => { missing.push("điểm tổng hợp"); return null; }),
+      allPages(p => getMentorReviews(mentorId,p)).catch(() => { missing.push("đánh giá"); return null; }),
     ])
       .then(([mentorRes, servicesRes, summaryRes, reviewsRes]) => {
         if (!isMounted) return;
         if (!mentorRes) {
-          setError(true);
+          setError("Không tìm thấy hồ sơ mentor.");
         } else {
+          setMissingSections(missing);
           setMentor(mentorRes);
           setServices(servicesRes?.items ?? []);
           setSummary(summaryRes);
-          setReviews(reviewsRes?.items ?? []);
+          setReviews(reviewsRes ?? []);
         }
       })
-      .catch(() => {
-        if (isMounted) setError(true);
+      .catch((err) => {
+        if (isMounted) setError(err.message);
       })
       .finally(() => {
         if (isMounted) setLoading(false);
@@ -94,8 +96,8 @@ export function MentorDetailProfileView() {
     return (
       <div className="mx-auto max-w-7xl px-4 py-20">
         <EmptyState
-          title="Không tìm thấy chuyên gia"
-          description="Hồ sơ mentor không tồn tại hoặc đã tạm dừng nhận lịch."
+          title="Không thể tải thông tin chuyên gia"
+          description={error || "Hồ sơ mentor không tồn tại hoặc đã tạm dừng nhận lịch."}
           action={{
             label: "Quay lại danh sách mentors",
             onClick: () => router.push("/mentors"),
@@ -131,6 +133,7 @@ export function MentorDetailProfileView() {
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10">
+      {missingSections.includes("điểm tổng hợp") && <p role="alert" className="mb-4 text-sm">Không tải được điểm tổng hợp.</p>}
       {/* Back button */}
       <div className="mb-6">
         <Link
@@ -176,10 +179,10 @@ export function MentorDetailProfileView() {
                 <div className="flex flex-wrap gap-1.5 mb-4">
                   {mentor.skills.map((skill) => (
                     <span
-                      key={skill.id || skill.skillName}
+                      key={skill.id || skill.name}
                       className="rounded-lg bg-[#faf9f6] px-2.5 py-1 text-xs font-mono text-[var(--sb-muted)] border border-[var(--sb-line)]"
                     >
-                      {skill.skillName}
+                      {skill.name}
                       {skill.proficiencyLevel ? ` • ${skill.proficiencyLevel}` : ""}
                     </span>
                   ))}
@@ -268,7 +271,7 @@ export function MentorDetailProfileView() {
 
         {services.length === 0 ? (
           <Card className="p-8 text-center text-sm text-[var(--sb-muted)] bg-white border-[var(--sb-line)]">
-            Chuyên gia đang cập nhật các gói dịch vụ. Vui lòng quay lại sau.
+            {missingSections.includes("gói dịch vụ") ? "Không thể tải gói dịch vụ. Vui lòng thử lại." : "Chuyên gia đang cập nhật các gói dịch vụ. Vui lòng quay lại sau."}
           </Card>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -304,19 +307,19 @@ export function MentorDetailProfileView() {
         <div className="flex items-center gap-3 mb-6">
           <MessageSquare className="h-5 w-5 text-[var(--sb-purple)]" />
           <h2 className="text-xl font-semibold text-[var(--sb-ink)] tracking-tight">
-            Đánh Giá Từ Học Viên ({reviews.length})
+            Đánh Giá Từ Học Viên ({summary?.totalReviews ?? mentor.totalReviews})
           </h2>
         </div>
 
         {reviews.length === 0 ? (
           <Card className="p-8 text-center text-sm text-[var(--sb-muted)] bg-white border-[var(--sb-line)]">
-            Chưa có đánh giá nào cho chuyên gia này.
+            {missingSections.includes("đánh giá") ? "Không thể tải đánh giá. Vui lòng thử lại." : "Chưa có đánh giá nào cho chuyên gia này."}
           </Card>
         ) : (
           <div className="space-y-4">
             {reviews.map((review) => (
               <Card key={review.id} className="p-5 bg-white border-[var(--sb-line)]">
-                <div className="flex items-start gap-4">
+                <div className="flex items-start gap-4 break-words">
                   <div className="w-10 h-10 rounded-full bg-[#eee7f6] text-[var(--sb-purple)] font-semibold flex items-center justify-center text-sm flex-shrink-0">
                     H
                   </div>
@@ -326,7 +329,7 @@ export function MentorDetailProfileView() {
                         Học viên SkillBridge
                       </span>
                       <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#e8f8f0] text-[#1e824c] font-medium">
-                        Đã xác thực qua Escrow
+                        Đã hoàn tất gói học
                       </span>
                       <span className="text-xs text-[var(--sb-muted)] ml-auto">
                         {review.createdAtUtc ? new Date(review.createdAtUtc).toLocaleDateString("vi-VN") : ""}
@@ -336,7 +339,7 @@ export function MentorDetailProfileView() {
                       <StarRating value={review.overallRating} readOnly size="sm" />
                       {review.expertiseRating && (
                         <span className="text-xs text-[var(--sb-muted)]">
-                          • Chuyên môn: {review.expertiseRating}/5 • Truyền đạt: {review.communicationRating}/5
+                          • Chuyên môn: {review.expertiseRating}/5 • Truyền đạt: {review.communicationRating}/5 • Hữu ích: {review.helpfulnessRating}/5
                         </span>
                       )}
                     </div>

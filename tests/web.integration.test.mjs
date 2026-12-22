@@ -15,6 +15,13 @@ test("production pages and server-owned authentication", async (t) => {
   let missingRefreshCookie = false;
   let identityInvalidCredentials = false;
   let lastRegistration;
+  let mentorRequest;
+  let orderRequest;
+  let learningRequest;
+  let reviewRequest;
+  let adminRequest;
+  let adminResponseOverride = null;
+  const binary = Buffer.from([37,80,68,70,45,0,128,255]);
   let registrationProblem;
   let revoked = false;
   const refreshToken = "fixture+refresh/=";
@@ -30,10 +37,79 @@ test("production pages and server-owned authentication", async (t) => {
   };
   const refreshCookie = `refreshToken=${encodeURIComponent(refreshToken)}`;
   const backend = createServer(async (request, response) => {
+    if (/^\/api\/v1\/(learning|messaging)\//.test(request.url)) {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      learningRequest = {method:request.method, path:request.url, body:Buffer.concat(chunks), headers:request.headers};
+      if (request.url.endsWith("/download")) {
+        response.writeHead(200, {"Content-Type":"application/pdf","Content-Disposition":"attachment","X-Content-Type-Options":"nosniff","Content-Security-Policy":"sandbox"}).end(binary);
+      } else response.writeHead(204).end();
+      return;
+    }
     let body = "";
     for await (const chunk of request) body += chunk;
     const input = body ? JSON.parse(body) : {};
     response.setHeader("Content-Type", "application/json");
+    if (request.url.startsWith("/api/v1/reviews")) {
+      reviewRequest = {path:request.url,method:request.method,input,token:request.headers.authorization};
+      if (request.method === "PUT" || request.url.endsWith("/reply")) response.writeHead(204).end();
+      else response.writeHead(request.method === "POST" ? 201 : 200).end(JSON.stringify(input));
+      return;
+    }
+    if (/^\/api\/v1\/(booking|payments)\//.test(request.url)) {
+      orderRequest = {
+        path: request.url, method: request.method, input,
+        key: request.headers["idempotency-key"],
+        authenticated: request.headers.authorization === "Bearer " + tokenResponse.accessToken,
+      };
+      if (request.method === "POST" && !request.url.endsWith("/create-payment") && !request.url.endsWith("/reschedule")) {
+        response.writeHead(204).end();
+      } else {
+        response.writeHead(200).end(JSON.stringify(input));
+      }
+      return;
+    }
+    if (adminResponseOverride && request.url.startsWith("/api/v1/")) {
+      const override = adminResponseOverride;
+      response.writeHead(override.status, { "Content-Type": "application/problem+json" }).end(JSON.stringify(override.body ?? {}));
+      return;
+    }
+    if (/^\/api\/v1\/identity\/users(?!\/me)/.test(request.url) || request.url.startsWith("/api/v1/recommendations/")) {
+      adminRequest = {
+        path: request.url,
+        method: request.method,
+        input,
+        authenticated: request.headers.authorization === "Bearer " + tokenResponse.accessToken,
+      };
+      if (request.method === "PUT") {
+        response.writeHead(204).end();
+      } else {
+        response.writeHead(200).end(JSON.stringify({ ok: true, path: request.url }));
+      }
+      return;
+    }
+    if (/^\/api\/v1\/(profiles|catalog|scheduling)\//.test(request.url)) {
+      mentorRequest = {
+        path: request.url, method: request.method, input,
+        version: request.headers["if-match"],
+        authenticated: request.headers.authorization === "Bearer " + tokenResponse.accessToken,
+      };
+      if (
+        (request.method === "PUT" && /^\/api\/v1\/profiles\/mentors\/[^/]+\/verification$/.test(request.url)) ||
+        (request.method === "PUT" && /^\/api\/v1\/catalog\/(categories|skills)\//.test(request.url)) ||
+        request.method === "DELETE"
+      ) {
+        response.writeHead(204).end();
+      } else if (
+        request.method === "POST" &&
+        /^\/api\/v1\/catalog\/(categories|skills|tags)$/.test(request.url)
+      ) {
+        response.writeHead(201).end(JSON.stringify({ id: "created-id", ...input }));
+      } else {
+        response.writeHead(200).end(JSON.stringify(input));
+      }
+      return;
+    }
     if (authUnavailable) {
       response.writeHead(503).end(JSON.stringify({ detail: "Offline" }));
       return;
@@ -166,19 +242,36 @@ test("production pages and server-owned authentication", async (t) => {
     },
   );
   await t.test(
-    "old transactional routes do not expose simulations",
+    "protected wallet and booking pages do not expose simulations",
     async () => {
       for (const path of [
         "/wallet",
+          "/bookings",
+          "/bookings/fixture",
+          "/bookings/fixture/intake",
         "/checkout/fixture",
         "/bookings/fixture/room",
+        "/mentor/sessions/fixture",
+        "/messages",
+        "/mentor/reputation",
+        "/reviews/fixture",
+        "/disputes/new",
+        "/disputes/fixture",
+        "/admin/disputes",
+        "/admin/escrow",
+        "/admin/users",
+        "/admin/catalog",
         "/mentor/wallet",
         "/admin/kyc",
       ]) {
         const response = await fetch(origin + path);
         assert.equal(response.status, 200);
         const html = await response.text();
-        assert.match(html, /Hẹn bạn ở bước tiếp theo/);
+          if (["/wallet","/mentor/wallet","/bookings","/bookings/fixture","/bookings/fixture/intake","/bookings/fixture/room","/mentor/sessions/fixture","/messages","/reviews/fixture","/mentor/reputation","/disputes/new","/disputes/fixture","/admin/disputes","/admin/escrow","/admin/users","/admin/catalog","/admin/kyc"].includes(path)) {
+            assert.match(html, /Đang tải tài khoản/);
+          } else {
+            assert.match(html, /Hẹn bạn ở bước tiếp theo/);
+          }
         assert.doesNotMatch(
           html,
           /Giả Lập Mentee|OTP demo|Cổng thanh toán demo|Đổi nhanh tài khoản demo/,
@@ -295,6 +388,189 @@ test("production pages and server-owned authentication", async (t) => {
       cookie = cookies.map((value) => value.split(";")[0]).join("; ");
     },
   );
+  await t.test("mentor API proxy forwards the session, JSON and service version", async () => {
+    for (const [method, path, data, version] of [
+      ["GET", "/profiles/mentors/me"],
+      ["PUT", "/profiles/mentors/me", { headline: "Kỹ sư", isAcceptingMentees: true }],
+      ["GET", "/catalog/services/me?page=1&pageSize=50"],
+      ["PUT", "/catalog/services/service-id", { isActive: false }, '"7"'],
+      ["DELETE", "/catalog/services/service-id", undefined, '"8"'],
+      ["POST", "/scheduling/availability-rules", { dayOfWeek: 0, startTime: "08:00:00", endTime: "10:00:00" }],
+      ["POST", "/scheduling/time-offs", { startDate: "2027-02-01", endDate: "2027-02-02" }],
+    ]) {
+      const response = await fetch(origin + "/api/v1" + path, {
+        method,
+        headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json",
+          ...(version && { "If-Match": version }) },
+        body: JSON.stringify(data),
+      });
+      assert.equal(response.status, method === "DELETE" ? 204 : 200);
+      assert.deepEqual(mentorRequest, {
+        path: "/api/v1" + path, method, input: data ?? {}, version, authenticated: true,
+      });
+    }
+  });
+  await t.test("authenticated bookings and payments forward bodies, idempotency and 204 results", async () => {
+    const base = "/booking/bookings/order";
+    for (const [path, data, status, key] of [
+      ["/booking/bookings?page=1&pageSize=50", undefined, 200],
+      [base, undefined, 200],
+      [base + "/audit-logs", undefined, 200],
+      [base + "/confirm", {mentorNote:"Đồng ý"}, 204],
+      [base + "/cancel", {reason:"Bận"}, 204],
+      [base + "/complete", undefined, 204],
+      [base + "/reschedule", {bookingSessionId:"session",newSlotId:"new",reason:"Bận"}, 200],
+      ["/booking/reschedule-requests/request/respond", {isApproved:false}, 204],
+      ["/payments/create-payment", {bookingId:"order",gateway:"PayOS"}, 200, "checkout-order-PayOS"],
+      ["/payments/bookings/order/escrow", undefined, 200],
+      ["/payments/wallet", undefined, 200],
+      ["/payments/wallet/transactions", undefined, 200],
+      ["/payments/payouts", undefined, 200],
+    ]) {
+      const method = data || status === 204 ? "POST" : "GET";
+      const result = await fetch(origin + "/api/v1" + path, {
+        method, headers: { Cookie: cookie, Origin: origin, "Content-Type":"application/json",
+          ...(key && {"Idempotency-Key":key}) },
+        body: JSON.stringify(data),
+      });
+      assert.equal(result.status, status);
+      assert.deepEqual(orderRequest, { path:"/api/v1"+path, method, input:data ?? {}, key, authenticated:true });
+    }
+  });
+  await t.test("authenticated learning and messaging requests preserve methods, bytes and headers", async () => {
+    const headers = {Cookie:cookie, Origin:origin};
+    const session = "/api/v1/learning/sessions/s";
+    const chat = "/api/v1/messaging/conversations/c";
+    for (const [method,path,input] of [
+      ["POST",session+"/join"], ["POST",session+"/leave"],
+      ["PUT",session+"/notes/n",{content:"Ghi chú",isPrivate:true}],
+      ["PATCH",session+"/action-items/a",{isCompleted:true}],
+      ["GET",chat+"/messages?cursor=34&pageSize=30"],
+      ["POST",chat+"/read",{messageId:"m"}],
+      ["PUT",chat+"/messages/m",{content:"Đã sửa"}],
+      ["DELETE",chat+"/messages/m"],
+    ]) {
+      const body = JSON.stringify(input);
+      const result = await fetch(origin+path,{method,headers:{...headers,"Content-Type":"application/json"},body});
+      assert.equal(result.status,204);
+      assert.equal(learningRequest.path,path);
+      assert.equal(learningRequest.method,method);
+      assert.equal(learningRequest.headers.authorization,"Bearer "+tokenResponse.accessToken);
+      assert.equal(learningRequest.body.toString(),body ?? "");
+    }
+    const material = origin+session+"/materials";
+    const name = encodeURIComponent("Bài tập 01.pdf");
+    const upload = await fetch(material,{method:"POST",headers:{...headers,"X-File-Name":name,"Content-Type":"application/pdf"},body:binary});
+    assert.equal(upload.status,204);
+    assert.equal(learningRequest.headers["x-file-name"],name);
+    assert.equal(learningRequest.headers["content-type"],"application/pdf");
+    assert.deepEqual(learningRequest.body,binary);
+    const download = await fetch(material+"/m/download",{headers});
+    assert.equal(download.headers.get("content-disposition"),"attachment");
+    assert.equal(download.headers.get("x-content-type-options"),"nosniff");
+    assert.equal(download.headers.get("content-security-policy"),"sandbox");
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()),binary);
+  });
+  await t.test("reviews proxy forwards all seven routes and preserves anonymous access", async () => {
+    const scores = {overallRating:5,communicationRating:4,expertiseRating:5,helpfulnessRating:3,comment:"Góp ý"};
+    for (const [method,path,data,status,anonymous] of [
+      ["GET","/my-pending?page=2&pageSize=50",undefined,200],
+      ["POST","",{bookingId:"b",mentorId:"m",sessionId:"s",...scores},201],
+      ["GET","/r",undefined,200,true],
+      ["PUT","/r",scores,204],
+      ["POST","/r/reply",{reply:"Cảm ơn bạn"},204],
+      ["GET","/mentors/m?page=1&pageSize=50",undefined,200,true],
+      ["GET","/mentors/m/summary",undefined,200,true],
+    ]) {
+      const url = "/api/v1/reviews"+path;
+      const result = await fetch(origin+url,{method,headers:{Origin:origin,"Content-Type":"application/json",...(anonymous?{}:{Cookie:cookie})},body:JSON.stringify(data)});
+      assert.equal(result.status,status);
+      assert.deepEqual(reviewRequest,{path:url,method,input:data ?? {},token:anonymous ? undefined : "Bearer "+tokenResponse.accessToken});
+    }
+  });
+  await t.test("admin proxy forwards verification, identity, catalog, metrics and error statuses without leaking tokens", async () => {
+    const authHeaders = { Cookie: cookie, Origin: origin, "Content-Type": "application/json" };
+
+    // Profiles verification + search + detail
+    const searchRes = await fetch(origin + "/api/v1/profiles/mentors?verificationStatus=Pending&page=1&pageSize=10", { headers: authHeaders });
+    assert.equal(searchRes.status, 200);
+    assert.equal(mentorRequest.path, "/api/v1/profiles/mentors?verificationStatus=Pending&page=1&pageSize=10");
+    assert.equal(mentorRequest.authenticated, true);
+
+    const detailRes = await fetch(origin + "/api/v1/profiles/mentors/mentor-1", { headers: authHeaders });
+    assert.equal(detailRes.status, 200);
+    assert.equal(mentorRequest.path, "/api/v1/profiles/mentors/mentor-1");
+
+    const verifyRes = await fetch(origin + "/api/v1/profiles/mentors/mentor-1/verification", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ verificationStatus: "Verified" }),
+    });
+    assert.equal(verifyRes.status, 204);
+    assert.deepEqual(mentorRequest.input, { verificationStatus: "Verified" });
+    assert.equal(mentorRequest.authenticated, true);
+
+    // Identity users
+    const usersRes = await fetch(origin + "/api/v1/identity/users?page=1&pageSize=10&search=an&role=Mentor&isActive=true", { headers: authHeaders });
+    assert.equal(usersRes.status, 200);
+    assert.equal(adminRequest.path, "/api/v1/identity/users?page=1&pageSize=10&search=an&role=Mentor&isActive=true");
+    assert.equal(adminRequest.authenticated, true);
+
+    const userDetailRes = await fetch(origin + "/api/v1/identity/users/user-1", { headers: authHeaders });
+    assert.equal(userDetailRes.status, 200);
+    assert.equal(adminRequest.path, "/api/v1/identity/users/user-1");
+
+    const toggleRes = await fetch(origin + "/api/v1/identity/users/user-1/status", {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ isActive: false }),
+    });
+    assert.equal(toggleRes.status, 204);
+    assert.deepEqual(adminRequest.input, { isActive: false });
+    assert.equal(adminRequest.authenticated, true);
+
+    // Catalog CRUD
+    for (const [method, path, body, expectedStatus] of [
+      ["POST", "/catalog/categories", { name: "Backend", sortOrder: 1 }, 201],
+      ["PUT", "/catalog/categories/cat-1", { name: "Backend", sortOrder: 2, isActive: true }, 204],
+      ["DELETE", "/catalog/categories/cat-1", undefined, 204],
+      ["POST", "/catalog/skills", { categoryId: "cat-1", name: "Node.js", tagIds: ["tag-1"] }, 201],
+      ["PUT", "/catalog/skills/skill-1", { categoryId: "cat-1", name: "Node.js", isActive: true, tagIds: [] }, 204],
+      ["POST", "/catalog/tags", { name: "Architecture" }, 201],
+    ]) {
+      const res = await fetch(origin + "/api/v1" + path, {
+        method,
+        headers: authHeaders,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      assert.equal(res.status, expectedStatus);
+      assert.equal(mentorRequest.path, "/api/v1" + path);
+      assert.equal(mentorRequest.authenticated, true);
+    }
+
+    // Recommendations mentor metrics
+    const metricsRes = await fetch(origin + "/api/v1/recommendations/mentors/mentor-1/metrics", { headers: authHeaders });
+    assert.equal(metricsRes.status, 200);
+    assert.equal(adminRequest.path, "/api/v1/recommendations/mentors/mentor-1/metrics");
+    assert.equal(adminRequest.authenticated, true);
+
+    // Error status forwarding & no token leaks
+    try {
+      for (const status of [401, 403, 404, 409, 503]) {
+        adminResponseOverride = { status, body: { title: "Err", detail: `Status ${status}` } };
+        const res = await fetch(origin + "/api/v1/identity/users/user-1", { headers: authHeaders });
+        assert.equal(res.status, status);
+        const text = await res.text();
+        assert.doesNotMatch(text, new RegExp(tokenResponse.accessToken));
+        assert.doesNotMatch(text, /refreshToken/);
+        if (status !== 401) {
+          assert.equal(res.headers.get("set-cookie"), null);
+        }
+      }
+    } finally {
+      adminResponseOverride = null;
+    }
+  });
   await t.test("session validates the account with the backend", async () => {
     const response = await fetch(origin + "/api/auth/session", {
       headers: { Cookie: cookie },

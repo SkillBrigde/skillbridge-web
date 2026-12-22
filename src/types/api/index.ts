@@ -1,4 +1,5 @@
 export * from "./common.types";
+export * from "./identity.types";
 export * from "./profiles.types";
 export * from "./catalog.types";
 export * from "./scheduling.types";

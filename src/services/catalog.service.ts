@@ -5,9 +5,11 @@ import { http } from "@/lib/http-auth-client";
 import type {
   PagedResult,
   CategoryResponse,
+  CategoryDetailsResponse,
   CreateCategoryRequest,
   UpdateCategoryRequest,
   SkillResponse,
+  SkillDetailsResponse,
   CreateSkillRequest,
   UpdateSkillRequest,
   TagResponse,
@@ -21,13 +23,13 @@ const BASE = "/api/v1/catalog";
 /* ---- Categories ---- */
 
 export function getCategories(isTree = false) {
-  return http.get<CategoryResponse[]>(`${BASE}/categories`, {
+  return http.get<PagedResult<CategoryResponse>>(`${BASE}/categories`, {
     params: { isTree },
   });
 }
 
 export function getCategory(categoryId: string) {
-  return http.get<CategoryResponse>(`${BASE}/categories/${categoryId}`);
+  return http.get<CategoryDetailsResponse>(`${BASE}/categories/${categoryId}`);
 }
 
 export function createCategory(data: CreateCategoryRequest) {
@@ -56,7 +58,7 @@ export function getSkills(params?: {
 }
 
 export function getSkill(skillId: string) {
-  return http.get<SkillResponse>(`${BASE}/skills/${skillId}`);
+  return http.get<SkillDetailsResponse>(`${BASE}/skills/${skillId}`);
 }
 
 export function createSkill(data: CreateSkillRequest) {
@@ -70,7 +72,7 @@ export function updateSkill(skillId: string, data: UpdateSkillRequest) {
 /* ---- Tags ---- */
 
 export function getTags() {
-  return http.get<TagResponse[]>(`${BASE}/tags`);
+  return http.get<PagedResult<TagResponse>>(`${BASE}/tags`);
 }
 
 export function createTag(data: CreateTagRequest) {

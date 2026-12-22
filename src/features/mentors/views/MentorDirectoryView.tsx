@@ -30,6 +30,7 @@ function Directory() {
   const setQuery = (value: string) =>
     router.push(value ? "/mentors?q=" + encodeURIComponent(value) : "/mentors");
 
+  const [error, setError] = useState("");
   const [mentors, setMentors] = useState<PublicMentorListItem[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -42,11 +43,12 @@ function Directory() {
     })
       .then((res) => {
         if (isMounted) {
-          setMentors(res?.items ?? []);
+          setError("");
+          setMentors(res.items);
         }
       })
-      .catch(() => {
-        if (isMounted) setMentors([]);
+      .catch((err) => {
+        if (isMounted) setError(err.message);
       })
       .finally(() => {
         if (isMounted) setLoading(false);
@@ -108,6 +110,8 @@ function Directory() {
           <Loader2 className="w-5 h-5 animate-spin text-[var(--sb-purple)]" />
           <span>Đang tìm kiếm chuyên gia…</span>
         </div>
+      ) : error ? (
+        <p role="alert" className="sb-page-state">{error}</p>
       ) : mentors.length > 0 ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mt-10">
           {mentors.map((mentor) => (
@@ -139,10 +143,10 @@ function Directory() {
                 <div className="flex flex-wrap gap-1.5 mb-4">
                   {mentor.skills.slice(0, 3).map((s) => (
                     <span
-                      key={s.id || s.skillName}
+                      key={s.id || s.name}
                       className="text-[11px] px-2.5 py-0.5 rounded-full bg-[#faf9f6] text-[var(--sb-muted)] border border-[var(--sb-line)]"
                     >
-                      {s.skillName}
+                      {s.name}
                     </span>
                   ))}
                   {mentor.skills.length > 3 && (

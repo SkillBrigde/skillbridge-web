@@ -20,7 +20,7 @@ export function UserDropdown(props: UserDropdownProps) {
     role === "mentor"
       ? "/mentor/studio"
       : role === "admin"
-        ? "/admin/disputes"
+        ? "/admin/kyc"
         : "/bookings";
   return (
     <div className="sb-user-menu" ref={ref}>
@@ -42,6 +42,21 @@ export function UserDropdown(props: UserDropdownProps) {
           <Link href={destination} onClick={() => setOpen(false)}>
             Không gian của tôi
           </Link>
+          {role === "mentor" && <>
+            <Link href="/mentor/profile" onClick={() => setOpen(false)}>Hồ sơ mentor</Link>
+            <Link href="/bookings" onClick={() => setOpen(false)}>Đơn đặt lịch</Link>
+            <Link href="/mentor/schedule" onClick={() => setOpen(false)}>Lịch dạy</Link>
+            <Link href="/mentor/reputation" onClick={() => setOpen(false)}>Uy tín & đánh giá</Link>
+          </>}
+          {role === "admin" && <>
+            <Link href="/admin/kyc" onClick={() => setOpen(false)}>Xác minh Mentor</Link>
+            <Link href="/admin/escrow" onClick={() => setOpen(false)}>Escrow &amp; Tra cứu đơn</Link>
+            <Link href="/admin/users" onClick={() => setOpen(false)}>Quản lý tài khoản</Link>
+            <Link href="/admin/catalog" onClick={() => setOpen(false)}>Quản lý danh mục</Link>
+            <Link href="/admin/disputes" onClick={() => setOpen(false)}>Tranh chấp SLA</Link>
+          </>}
+          {(role === "mentor" || role === "mentee") && <Link href="/messages" onClick={() => setOpen(false)}>Tin nhắn</Link>}
+          {(role === "mentor" || role === "mentee") && <Link href={role === "mentor" ? "/mentor/wallet" : "/wallet"} onClick={() => setOpen(false)}>Ví của tôi</Link>}
           <button
             type="button"
             onClick={async () => {

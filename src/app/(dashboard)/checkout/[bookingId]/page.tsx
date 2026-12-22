@@ -8,5 +8,5 @@ export default async function BookingCheckoutPage(props: {
   if (bookingId === "fixture") {
     return <FeatureUnavailable />;
   }
-  return <BookingCheckoutView />;
+  return <BookingCheckoutView key={bookingId} />;
 }

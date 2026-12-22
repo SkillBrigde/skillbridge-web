@@ -1,177 +1,90 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  Button,
-  Tabs,
-  Modal,
-  NoticeBanner,
-} from "@/components/ui";
+import { Button, Tabs, NoticeBanner } from "@/components/ui";
 import { BookingCard, type BookingStatus } from "@/components/booking-card";
 import { RequireRole } from "@/components/auth/require-role";
-import { useAppState, useSession, useNow, actions } from "@/lib/store";
-import {
-  displayStatus,
-  bookingTimeLabel,
-  relativeFuture,
-  cancelQuote,
-  vnd,
-  type BookingRec,
-} from "@/lib/domain";
+import { useNow, useSession } from "@/lib/store";
+import { relativeFuture } from "@/lib/domain";
+import { allPages, message } from "@/lib/api-results";
+import { listBookings } from "@/services";
+import type { BookingResponse, BookingApiStatus } from "@/types/api";
 import { Clock } from "lucide-react";
+import { statusLabels } from "../checkout";
+import { permissions, sessionTime, amount } from "../orders";
+
+const styles: Record<BookingApiStatus,BookingStatus> = {
+  Holding:"pending_payment", PendingPayment:"pending_payment", AwaitingMentor:"pending_review",
+  Confirmed:"confirmed", Completed:"completed", Cancelled:"cancelled", RefundReview:"disputed",
+};
 
 export function BookingPageView() {
+  const {user,role} = useSession();
+  return <RequireRole title="Đơn đặt lịch">
+    {user && <Orders key={user.id} userId={user.id} role={role} />}
+  </RequireRole>;
+}
+
+function Orders({userId,role}: {userId:string; role:string | null}) {
   const router = useRouter();
-  const state = useAppState();
-  const session = useSession();
-  const now = useNow("minute");
+  const now = useNow("second");
+  const [activeTab,setActiveTab] = useState("all");
+  const [orders,setOrders] = useState<BookingResponse[]>();
+  const [error,setError] = useState("");
+  const [retry,setRetry] = useState(0);
+  const [page,setPage] = useState(1);
+  useEffect(() => {
+    let active = true;
+    allPages(listBookings).then(rows => { if (active) setOrders(rows); })
+      .catch(e => { if (active) setError(message(e)); });
+    return () => { active = false; };
+  },[retry]);
 
-  const [activeTab, setActiveTab] = useState("all");
-  const [cancelModalBooking, setCancelModalBooking] = useState<BookingRec | null>(null);
-  const [cancelError, setCancelError] = useState("");
-
-  const myBookings = useMemo(() => {
-    if (!session.user) return [];
-    return state.bookings
-      .filter((b) => b.menteeId === session.user?.id)
-      .sort((a, b) => (b.startMs || b.createdAt) - (a.startMs || a.createdAt));
-  }, [state.bookings, session.user]);
-
-  // Tab counts
-  const tabCounts = useMemo(() => {
-    const counts: Record<string, number> = {
-      all: myBookings.length,
-      confirmed: 0,
-      pending_review: 0,
-      completed: 0,
-      disputed: 0,
-    };
-    for (const b of myBookings) {
-      const s = displayStatus(b);
-      if (s === "confirmed") counts.confirmed += 1;
-      else if (s === "pending_review") counts.pending_review += 1;
-      else if (s === "completed") counts.completed += 1;
-      else if (s === "disputed") counts.disputed += 1;
-    }
-    return counts;
-  }, [myBookings]);
-
-  const tabItems = [
-    { id: "all", label: "Tất cả", badge: tabCounts.all },
-    { id: "confirmed", label: "Sắp diễn ra", badge: tabCounts.confirmed },
-    { id: "pending_review", label: "Chờ nghiệm thu", badge: tabCounts.pending_review },
-    { id: "completed", label: "Đã hoàn thành", badge: tabCounts.completed },
-    { id: "disputed", label: "Đang khiếu nại", badge: tabCounts.disputed },
+  const groups = [
+    {id:"all",label:"Tất cả",statuses:[]},
+    {id:"pay",label:"Chờ thanh toán",statuses:["Holding","PendingPayment"]},
+    {id:"await",label:"Chờ xác nhận",statuses:["AwaitingMentor"]},
+    {id:"confirmed",label:"Đã xác nhận",statuses:["Confirmed"]},
+    {id:"completed",label:"Đã hoàn thành",statuses:["Completed"]},
+    {id:"cancel",label:"Hủy / Hoàn tiền",statuses:["Cancelled","RefundReview"]},
   ];
-
-  const filtered = useMemo(() => {
-    if (activeTab === "all") return myBookings;
-    return myBookings.filter((b) => displayStatus(b) === activeTab);
-  }, [myBookings, activeTab]);
-
-  const getActions = (b: BookingRec) => {
-    const st = displayStatus(b);
-
-    if (st === "confirmed") {
-      return {
-        primaryAction: {
-          label: "Vào Phòng Học Trực Tuyến",
-          onClick: () => router.push(`/bookings/${b.id}/room`),
-        },
-        secondaryAction: {
-          label: "Hủy / Dời Lịch",
-          onClick: () => {
-            setCancelModalBooking(b);
-            setCancelError("");
-          },
-        },
-      };
-    }
-    if (st === "pending_review") {
-      return {
-        primaryAction: {
-          label: "Xác Nhận Nghiệm Thu Escrow",
-          onClick: () => router.push(`/bookings/${b.id}/room`),
-        },
-        secondaryAction: {
-          label: "Mở Khiếu Nại",
-          onClick: () => router.push(`/disputes/new?booking=${b.id}`),
-        },
-      };
-    }
-    if (st === "completed") {
-      return {
-        primaryAction: {
-          label: b.reviewId ? "Xem Đánh Giá Đã Gửi" : "Đánh Giá Buổi Học ★",
-          onClick: () => router.push(`/reviews/${b.id}`),
-        },
-        secondaryAction: {
-          label: "Đặt Lịch Tiếp",
-          onClick: () => router.push(`/mentors/${b.mentorId}`),
-        },
-      };
-    }
-    if (st === "disputed") {
-      return {
-        primaryAction: {
-          label: "Chi Tiết Khiếu Nại",
-          onClick: () => router.push(`/disputes/${b.disputeId || "DISP-" + b.id}`),
-        },
-      };
-    }
-    if (st === "pending_payment") {
-      return {
-        primaryAction: {
-          label: "Thanh Toán Ngay",
-          onClick: () => router.push(`/checkout/${b.id}`),
-        },
-      };
-    }
-    return {};
-  };
-
-  const handleCancelBooking = (bookingId: string) => {
-    const res = actions.cancelBooking(bookingId);
-    if (!res.ok) {
-      setCancelError(res.error || "Hủy lịch không thành công.");
-    } else {
-      setCancelModalBooking(null);
-    }
-  };
-
+  const matches = (group: typeof groups[number], b: BookingResponse) =>
+    group.id === "all" || (permissions(b,userId,role,now).expired ? group.id === "cancel" : group.statuses.includes(b.status));
+  const tabItems = groups.map(g => ({id:g.id,label:g.label,badge:orders?.filter(b => matches(g,b)).length}));
+  const filtered = orders?.filter(b => matches(groups.find(g => g.id === activeTab)!,b)) ?? [];
+  const mentor = role === "mentor";
   return (
-    <RequireRole role="mentee" title="Lịch Học Của Bạn" description="Đăng nhập để xem danh sách lịch học và quản lý escrow.">
       <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-10">
         {/* ── Header ── */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
           <div>
-            <h1 className="text-2xl font-bold text-[#F0F2F5] tracking-tight">
-              Lịch Học Của Tôi
+            <h1 className="text-2xl font-bold text-[var(--sb-ink)] tracking-tight">
+              {mentor ? "Đơn đặt lịch của tôi" : "Lịch Học Của Tôi"}
             </h1>
             <p className="text-xs text-[#9BA1B0] mt-1">
-              Theo dõi tiến độ, tham gia phòng học trực tuyến và nghiệm thu giải ngân Escrow
+              Theo dõi lịch học, thanh toán và các yêu cầu đổi lịch.
             </p>
           </div>
-          <Link href="/mentors">
+          {role === "mentee" && <Link href="/mentors">
             <Button variant="primary" size="sm">
               + Đặt Buổi Mới
             </Button>
-          </Link>
+          </Link>}
         </div>
 
         {/* ── Status Filter Tabs ── */}
         <Tabs
           items={tabItems}
           activeId={activeTab}
-          onChange={setActiveTab}
-          className="mb-8"
+          onChange={id => { setActiveTab(id); setPage(1); }}
+          className="mb-8 flex-wrap max-w-full"
         />
 
         {/* ── Booking List ── */}
         <div className="space-y-4">
-          {filtered.length === 0 ? (
+          {error ? <><NoticeBanner variant="error" message={error} /><Button onClick={() => {setError(""); setRetry(n => n+1);}}>Thử lại</Button></> : !orders ? <p role="status">Đang tải đơn đặt lịch…</p> : filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-center rounded-2xl border border-white/[0.08] bg-[#14171D] p-8">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#0D0E10] border border-white/[0.08] text-[#5D6474] mb-4">
                 <Clock className="h-6 w-6" />
@@ -180,100 +93,41 @@ export function BookingPageView() {
                 Không có buổi học nào trong mục này
               </h3>
               <p className="text-sm text-[#9BA1B0] max-w-sm mb-4">
-                Bạn chưa có đơn đặt lịch nào thuộc trạng thái này. Khám phá các chuyên gia hàng đầu để bắt đầu buổi học.
+                Bạn chưa có đơn đặt lịch nào thuộc trạng thái này.
               </p>
-              <Link href="/mentors">
+              {role === "mentee" && <Link href="/mentors">
                 <Button variant="primary" size="sm">
                   Khám Phá Mentors Ngay
                 </Button>
-              </Link>
+              </Link>}
             </div>
           ) : (
-            filtered.map((b) => {
-              const mentor = state.mentors.find((m) => m.id === b.mentorId);
-              const status = displayStatus(b) as BookingStatus;
-              const timeStr = b.startMs && b.endMs
-                ? bookingTimeLabel(b.startMs, b.endMs)
-                : "Chưa chọn khung giờ";
-              const countdown = b.startMs ? relativeFuture(b.startMs, now) : undefined;
-              const review = state.reviews.find((r) => r.bookingId === b.id);
-
-              return (
-                <BookingCard
-                  key={b.id}
-                  bookingCode={`#${b.code}`}
-                  status={status}
-                  mentorName={b.mentorName}
-                  mentorAvatar={mentor?.avatarUrl}
-                  service={`${b.serviceName} (${b.durationLabel})`}
-                  time={timeStr}
-                  countdown={status === "confirmed" ? countdown : undefined}
-                  rating={review?.averageRating}
-                  {...getActions(b)}
-                />
-              );
+            filtered.slice((page-1)*10,page*10).map(b => {
+              const rights = permissions(b,userId,role,now);
+              const next = b.sessions.filter(s => Date.parse(s.endAtUtc ?? "") > now)
+                .sort((a,c) => Date.parse(a.startAtUtc!) - Date.parse(c.startAtUtc!))[0] ?? b.sessions.at(-1);
+              const detail = {label:rights.confirm ? "Xem và xác nhận" : "Chi tiết đơn",onClick:() => router.push("/bookings/" + b.id)};
+              const pending = b.rescheduleRequests.some(r => r.status === "Pending");
+              return <BookingCard key={b.id} bookingCode={"#" + b.bookingCode}
+                status={rights.expired ? "cancelled" : styles[b.status]}
+                statusLabel={rights.expired ? "Hết hạn giữ chỗ" : statusLabels[b.status] + (pending ? " · Chờ đổi lịch" : "")}
+                mentorName={b.serviceSnapshot.title}
+                service={b.sessions.length + " buổi · " + b.serviceSnapshot.durationMinutes + " phút/buổi · " + amount(b.totalAmount,b.currency)}
+                time={next ? sessionTime(next) : "Chưa xác định khung giờ"}
+                countdown={b.status === "Confirmed" && next?.startAtUtc && Date.parse(next.startAtUtc) > now ? relativeFuture(Date.parse(next.startAtUtc),now) : undefined}
+                primaryAction={rights.pay ? {label:"Thanh toán ngay",onClick:() => router.push("/checkout/" + b.id)} : detail}
+                secondaryAction={rights.pay ? detail : rights.mentee && (rights.expired || b.status === "Completed" || b.status === "Cancelled")
+                  ? {label:"Đặt lại",onClick:() => router.push("/mentors/" + b.mentorId)} : undefined} />;
             })
           )}
+          {filtered.length > 10 && <div className="flex justify-center gap-3">
+            <Button disabled={page === 1} onClick={() => setPage(page-1)}>Trang trước</Button>
+            <span>{page} / {Math.ceil(filtered.length / 10)}</span>
+            <Button disabled={page*10 >= filtered.length} onClick={() => setPage(page+1)}>Trang sau</Button>
+          </div>}
         </div>
-
-        {/* Cancel Modal */}
-        {cancelModalBooking && (
-          <Modal
-            isOpen={true}
-            onClose={() => setCancelModalBooking(null)}
-            title="Chính Sách Hủy Buổi Học &amp; Hoàn Tiền"
-          >
-            {(() => {
-              const quote = cancelQuote(
-                cancelModalBooking.startMs || now,
-                now
-              );
-              const refundVnd = Math.round((cancelModalBooking.priceVnd * quote.refundPercent) / 100);
-              return (
-                <div className="space-y-4 py-2">
-                  <div className="rounded-xl bg-[#0D0E10] border border-white/[0.06] p-4 space-y-2">
-                    <div className="flex justify-between text-xs">
-                      <span className="text-[#9BA1B0]">Học phí đã thanh toán:</span>
-                      <span className="font-mono text-white">{vnd(cancelModalBooking.priceVnd)}</span>
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className="text-[#9BA1B0]">Tỷ lệ hoàn tiền:</span>
-                      <span className="font-mono text-[#27C98F] font-bold">{quote.refundPercent}%</span>
-                    </div>
-                    <div className="flex justify-between text-xs">
-                      <span className="text-[#9BA1B0]">Số tiền hoàn vào ví:</span>
-                      <span className="font-mono text-[#27C98F] font-bold">{vnd(refundVnd)}</span>
-                    </div>
-                  </div>
-
-                  <NoticeBanner variant={quote.refundPercent === 100 ? "info" : "warning"}>
-                    {quote.label}
-                  </NoticeBanner>
-
-                  {cancelError && <NoticeBanner variant="error" message={cancelError} />}
-
-                  <div className="flex items-center justify-end gap-3 pt-4">
-                    <Button
-                      variant="ghost"
-                      onClick={() => setCancelModalBooking(null)}
-                    >
-                      Đóng
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      onClick={() => handleCancelBooking(cancelModalBooking.id)}
-                    >
-                      Xác Nhận Hủy Lịch
-                    </Button>
-                  </div>
-                </div>
-              );
-            })()}
-          </Modal>
-        )}
       </div>
-    </RequireRole>
   );
 }
 
-export { BookingPageView as default };
+export default BookingPageView;

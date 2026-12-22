@@ -29,6 +29,8 @@ const FORWARD_RES_HEADERS = [
   "etag",
   "cache-control",
   "content-disposition",
+  "content-security-policy",
+  "x-content-type-options",
   "content-length",
 ];
 

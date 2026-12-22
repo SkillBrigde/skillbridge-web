@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState } from "react";
 import {
   Avatar,
   Badge,
@@ -13,42 +13,50 @@ import { StarRating } from "@/components/ui/star-rating";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Star, MessageSquare, TrendingUp } from "lucide-react";
 import { RequireRole } from "@/components/auth/require-role";
-import { useAppState, useSession, actions } from "@/lib/store";
-import { slotDateLabel } from "@/lib/domain";
+import { allPages } from "@/lib/api-results";
+import { useSession } from "@/lib/store";
+import { getMentorProfile, getMentorReviews, getMentorReviewSummary, replyReview } from "@/services";
+import { useRemote } from "@/features/learning/useRemote";
 
 export function MentorReputationView() {
-  const state = useAppState();
-  const session = useSession();
+  const {user} = useSession();
+  return <RequireRole role="mentor" title="Uy tín & đánh giá">
+    {user && <Reputation key={user.id}/>}
+  </RequireRole>;
+}
 
-  const mentor = session.mentor;
-  const mentorId = mentor?.id || "mentor-an-nguyen";
+async function readReputation() {
+  const {id} = await getMentorProfile();
+  const [summary,reviews] = await Promise.all([
+    getMentorReviewSummary(id),
+    allPages(p=>getMentorReviews(id,p)),
+  ]);
+  return {summary,reviews};
+}
 
-  const reviews = useMemo(() => {
-    return state.reviews.filter((r) => r.mentorId === mentorId);
-  }, [state.reviews, mentorId]);
-
+function Reputation() {
+  const {data,error,refresh,busy,run} = useRemote(readReputation);
   const [responses, setResponses] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState("");
+  if (!data) return <div className="sb-page-state">
+    {error || "Đang tải đánh giá…"}
+    {error && <Button onClick={refresh}>Thử lại</Button>}
+  </div>;
+  const {summary,reviews} = data;
+  const reviewCount = summary.totalReviews;
 
-  const overallRating = mentor?.ratingAverage || 4.98;
-  const reviewCount = reviews.length || mentor?.reviewCount || 0;
-  const completionRate = mentor?.satisfactionRate || 99.1;
-
-  const handleSendReply = (reviewId: string) => {
-    const text = responses[reviewId];
-    if (!text || !text.trim()) return;
-
-    const res = actions.replyReview(reviewId, text.trim());
-    if (res.ok) {
-      setSuccessMsg("Đã gửi phản hồi công khai cho học viên!");
+  function handleSendReply(reviewId: string) {
+    const reply = responses[reviewId]?.trim();
+    if (!reply || busy) return;
+    setSuccessMsg("");
+    void run(()=>replyReview(reviewId,{reply}),()=>{
+      setSuccessMsg("Đã lưu phản hồi công khai.");
       setEditingId(null);
-      setTimeout(() => setSuccessMsg(""), 3000);
-    }
-  };
+    });
+  }
 
   return (
-    <RequireRole role="mentor" title="Uy Tín &amp; Đánh Giá" description="Đăng nhập tài khoản mentor để theo dõi đánh giá và phản hồi học viên.">
       <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-10">
         {/* ── Header ── */}
         <div className="flex items-center gap-3 mb-8">
@@ -58,12 +66,13 @@ export function MentorReputationView() {
               Quản Lý Uy Tín &amp; Phản Hồi Đánh Giá
             </h1>
             <p className="text-xs text-[#9BA1B0] mt-0.5">
-              Phản hồi tận tâm giúp nâng cao điểm tín nhiệm và thu hút nhiều học viên hơn
+              Xem điểm từng tiêu chí và phản hồi công khai cho học viên.
             </p>
           </div>
         </div>
 
-        {successMsg && (
+        {error && <NoticeBanner variant="error">{error} <button onClick={refresh}>Tải lại</button></NoticeBanner>}
+        {!error && successMsg && (
           <div className="mb-6">
             <NoticeBanner variant="success" message={successMsg} />
           </div>
@@ -77,24 +86,21 @@ export function MentorReputationView() {
               <div className="flex items-center justify-center gap-2 mb-1">
                 <Star className="h-6 w-6 fill-[#F5A623] text-[#F5A623]" />
                 <span className="text-3xl font-mono font-bold text-[#F0F2F5]">
-                  {overallRating.toFixed(2)}
+                  {reviewCount ? summary.averageOverall.toFixed(2) : "—"}
                 </span>
                 <span className="text-sm text-[#9BA1B0]">/ 5.0</span>
               </div>
               <p className="text-xs text-[#5D6474]">
-                Dựa trên {reviewCount} đánh giá •{" "}
-                <span className="text-[#27C98F]">
-                  {completionRate}% Hài lòng
-                </span>
+                Dựa trên {reviewCount} đánh giá
               </p>
             </div>
 
             {/* Breakdown bars */}
             <div className="flex-1 space-y-3 w-full">
               {[
-                { label: "Chuyên môn", score: 4.99 },
-                { label: "Sư phạm", score: 4.97 },
-                { label: "Hữu ích", score: 4.98 },
+                { label: "Chuyên môn", score: summary.averageExpertise },
+                { label: "Sư phạm", score: summary.averageCommunication },
+                { label: "Hữu ích", score: summary.averageHelpfulness },
               ].map((item) => (
                 <div key={item.label} className="flex items-center gap-3">
                   <span className="text-xs text-[#9BA1B0] w-24 text-right">
@@ -107,7 +113,7 @@ export function MentorReputationView() {
                     className="flex-1"
                   />
                   <span className="text-xs font-mono text-[#F0F2F5] w-10">
-                    {item.score.toFixed(2)}
+                    {reviewCount ? item.score.toFixed(2) : "—"}
                   </span>
                 </div>
               ))}
@@ -134,23 +140,23 @@ export function MentorReputationView() {
                   <Card key={review.id} className="p-5">
                     {/* Review header */}
                     <div className="flex items-center gap-3 mb-3">
-                      <Avatar alt={review.menteeName} size="sm" />
+                      <Avatar alt="Học viên" size="sm" />
                       <div className="flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-sm font-medium text-[#F0F2F5]">
-                            {review.menteeName}
+                            Học viên SkillBridge
                           </span>
-                          <StarRating value={review.averageRating} readOnly size="sm" />
-                          <Badge variant="neutral">Gói {review.serviceName}</Badge>
+                          <StarRating value={review.overallRating} readOnly size="sm" />
+                          <Badge variant="neutral">Chuyên môn {review.expertiseRating}/5 · Truyền đạt {review.communicationRating}/5 · Hữu ích {review.helpfulnessRating}/5</Badge>
                         </div>
                         <span className="text-xs text-[#5D6474]">
-                          {slotDateLabel(new Date(review.createdAt).getTime())}
+                          {new Date(review.createdAtUtc).toLocaleDateString("vi-VN")}
                         </span>
                       </div>
                     </div>
 
                     {/* Comment */}
-                    <p className="text-sm text-[#E3E2E5] leading-relaxed mb-4">
+                    <p className="text-sm text-[#E3E2E5] whitespace-pre-wrap break-words leading-relaxed mb-4">
                       &ldquo;{review.comment}&rdquo;
                     </p>
 
@@ -164,6 +170,7 @@ export function MentorReputationView() {
                           <button
                             type="button"
                             onClick={() => {
+                              setSuccessMsg("");
                               setEditingId(review.id);
                               setResponses((prev) => ({
                                 ...prev,
@@ -175,7 +182,7 @@ export function MentorReputationView() {
                             Chỉnh sửa
                           </button>
                         </div>
-                        <p className="text-sm text-[#E3E2E5]">
+                        <p className="text-sm text-[#E3E2E5] whitespace-pre-wrap break-words">
                           &ldquo;{review.mentorReply}&rdquo;
                         </p>
                       </div>
@@ -183,14 +190,15 @@ export function MentorReputationView() {
                       <div className="space-y-2 pt-2 border-t border-white/[0.04]">
                         <Textarea
                           placeholder="Viết phản hồi công khai cho Mentee..."
-                          rows={2}
+                          rows={2} disabled={busy} maxLength={4000}
                           value={responses[review.id] ?? (review.mentorReply || "")}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            setSuccessMsg("");
                             setResponses((prev) => ({
                               ...prev,
                               [review.id]: e.target.value,
-                            }))
-                          }
+                            }));
+                          }}
                         />
                         <div className="flex justify-end gap-2">
                           {isEditing && (
@@ -205,6 +213,7 @@ export function MentorReputationView() {
                           <Button
                             variant="primary"
                             size="sm"
+                            disabled={busy || !responses[review.id]?.trim()}
                             onClick={() => handleSendReply(review.id)}
                           >
                             Gửi Phản Hồi
@@ -219,6 +228,6 @@ export function MentorReputationView() {
           </div>
         </section>
       </div>
-    </RequireRole>
+
   );
 }

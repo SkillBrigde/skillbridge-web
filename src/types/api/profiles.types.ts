@@ -11,7 +11,7 @@
 export interface MentorProfileResponse {
   id: string;
   fullName?: string;
-  avatarUrl?: string;
+  avatarUrl?: string | null;
   headline: string;
   bio: string;
   hourlyRate: number;
@@ -20,37 +20,23 @@ export interface MentorProfileResponse {
   ratingAverage: number;
   totalReviews: number;
   totalSessions: number;
-  verificationStatus: "Unverified" | "Pending" | "Verified" | "Rejected";
+  verificationStatus: "Unverified" | "Pending" | "Verified";
   isAcceptingMentees: boolean;
   skills: MentorSkillResponse[];
   experiences: MentorExperienceResponse[];
   certifications: MentorCertificationResponse[];
   createdAtUtc: string;
-  updatedAtUtc: string;
+  updatedAtUtc: string | null;
 }
 
-export interface PublicMentorProfileResponse {
-  id: string;
-  fullName?: string;
-  avatarUrl?: string;
-  headline: string;
-  bio: string;
-  hourlyRate: number;
-  currency: string;
-  ratingAverage: number;
-  totalReviews: number;
-  totalSessions: number;
-  verificationStatus: "Unverified" | "Pending" | "Verified" | "Rejected";
-  skills: MentorSkillResponse[];
-  experiences: MentorExperienceResponse[];
-  certifications: MentorCertificationResponse[];
-}
+export type PublicMentorProfileResponse = MentorProfileResponse;
 
 export interface MentorSkillResponse {
   id: string;
   skillId: string;
-  skillName: string;
+  name: string;
   proficiencyLevel: string;
+  yearsOfExperience: number;
 }
 
 export interface MentorExperienceResponse {
@@ -68,8 +54,9 @@ export interface MentorCertificationResponse {
   name: string;
   issuingOrganization: string;
   issueDate: string;
-  expirationDate?: string;
-  credentialUrl?: string;
+  expiryDate?: string | null;
+  credentialId?: string | null;
+  credentialUrl?: string | null;
 }
 
 export interface PublicMentorListItem {
@@ -81,6 +68,7 @@ export interface PublicMentorListItem {
   ratingAverage: number;
   totalReviews: number;
   verificationStatus: string;
+  avatarUrl?: string | null;
   skills?: MentorSkillResponse[];
 }
 
@@ -90,11 +78,15 @@ export interface PublicMentorListItem {
 
 export interface MenteeProfileResponse {
   id: string;
-  learningGoals: string;
+  careerGoal: string;
   currentLevel: string;
-  preferredLanguage: string;
+  timezone: string;
+  budgetMin: number;
+  budgetMax: number;
+  currency: string;
+  avatarUrl?: string | null;
   createdAtUtc: string;
-  updatedAtUtc: string;
+  updatedAtUtc: string | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -105,47 +97,33 @@ export interface UpdateMentorProfileRequest {
   headline: string;
   bio: string;
   hourlyRate: number;
-  currency?: string;
-  timezone?: string;
-  isAcceptingMentees?: boolean;
+  currency: string;
+  timezone: string;
+  isAcceptingMentees: boolean;
+  avatarUrl?: string | null;
 }
 
 export interface UpdateMenteeProfileRequest {
-  learningGoals: string;
+  careerGoal: string;
   currentLevel: string;
-  preferredLanguage?: string;
+  timezone: string;
+  budgetMin: number;
+  budgetMax: number;
+  currency: string;
+  avatarUrl?: string | null;
 }
 
 export interface AddMentorSkillRequest {
+  yearsOfExperience: number;
   skillId: string;
   proficiencyLevel: string;
 }
 
-export interface AddMentorExperienceRequest {
-  title: string;
-  company: string;
-  startDate: string;
-  endDate?: string;
-  description: string;
-}
+export type AddMentorExperienceRequest = Omit<MentorExperienceResponse, "id">;
+export type UpdateMentorExperienceRequest = AddMentorExperienceRequest;
 
-export interface UpdateMentorExperienceRequest {
-  title: string;
-  company: string;
-  startDate: string;
-  endDate?: string;
-  description: string;
-}
-
-export interface AddMentorCertificationRequest {
-  name: string;
-  issuingOrganization: string;
-  issueDate: string;
-  expirationDate?: string;
-  credentialUrl?: string;
-}
+export type AddMentorCertificationRequest = Omit<MentorCertificationResponse, "id">;
 
 export interface UpdateMentorVerificationRequest {
-  verificationStatus: "Pending" | "Verified" | "Rejected";
-  adminNote?: string;
+  verificationStatus: MentorProfileResponse["verificationStatus"];
 }

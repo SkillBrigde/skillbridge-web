@@ -22,20 +22,11 @@ export interface LearningSessionResponse {
   mentorId: string;
   menteeId: string;
   status: LearningSessionStatus;
-  roomUrl?: string;
+  roomUrl: string | null;
   scheduledStartUtc: string;
   scheduledEndUtc: string;
-  actualStartUtc?: string;
-  actualEndUtc?: string;
-  attendances: SessionAttendanceResponse[];
-  createdAtUtc: string;
-}
-
-export interface SessionAttendanceResponse {
-  userId: string;
-  role: string;
-  joinedAtUtc?: string;
-  leftAtUtc?: string;
+  actualStartUtc: string | null;
+  actualEndUtc: string | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -44,15 +35,16 @@ export interface SessionAttendanceResponse {
 
 export interface SessionNoteResponse {
   id: string;
-  sessionId: string;
   authorId: string;
   content: string;
+  isPrivate: boolean;
   createdAtUtc: string;
   updatedAtUtc: string;
 }
 
 export interface NoteRequest {
   content: string;
+  isPrivate: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -61,11 +53,12 @@ export interface NoteRequest {
 
 export interface SessionMaterialResponse {
   id: string;
-  sessionId: string;
   uploadedBy: string;
   fileName: string;
   contentType: string;
-  sizeBytes: number;
+  fileSizeBytes: number;
+  sha256: string;
+  downloadUrl: string;
   createdAtUtc: string;
 }
 
@@ -73,20 +66,17 @@ export interface SessionMaterialResponse {
 /*  Action Items                                                      */
 /* ------------------------------------------------------------------ */
 
-export interface ActionItemResponse {
-  id: string;
-  sessionId: string;
+export interface ActionItemRequest {
+  assignedTo: string;
   title: string;
-  description?: string;
-  isCompleted: boolean;
-  createdByUserId: string;
-  createdAtUtc: string;
-  completedAtUtc?: string;
+  description: string;
+  dueDate: string | null;
 }
 
-export interface ActionItemRequest {
-  title: string;
-  description?: string;
+export interface ActionItemResponse extends ActionItemRequest {
+  id: string;
+  isCompleted: boolean;
+  completedAtUtc: string | null;
 }
 
 export interface ActionCompletionRequest {
