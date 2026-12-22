@@ -4,134 +4,89 @@ import { useState } from "react";
 import {
   Badge,
   Button,
-  Input,
+  Input, Textarea,
   NoticeBanner,
 } from "@/components/ui";
 import { Select } from "@/components/ui/select";
-import { Package, Plus, X, Sparkles } from "lucide-react";
-import { RequireRole } from "@/components/auth/require-role";
-import { useSession, actions } from "@/lib/store";
-import { vnd, type MentorRec } from "@/lib/domain";
-import type { MentorServiceTier } from "@/types";
+import { Package, Plus, X } from "lucide-react";
+import { ApiError } from "@/lib/http-auth-client";
+import { getMyServices, createMentorService, updateMentorService, deleteMentorService } from "@/services";
+import type { MentorServiceResponse } from "@/types/api";
+import { arrange, draft, payload, tiers, type Draft } from "../studio";
+import { MentorWorkspace, allPages, message } from "../MentorWorkspace";
 
-const DURATION_OPTIONS = [
-  { value: "30 phút", label: "30 phút" },
-  { value: "45 phút", label: "45 phút" },
-  { value: "60 phút", label: "60 phút" },
-  { value: "90 phút", label: "90 phút" },
-  { value: "1 Tháng (4 Buổi)", label: "1 Tháng (4 Buổi)" },
-];
+const loadServices = () => allPages(getMyServices);
 
 export function MentorStudioDashboardView() {
-  const { mentor } = useSession();
-  return <MentorStudioDashboardContent key={mentor?.id || "guest"} mentor={mentor} />;
+  return <MentorWorkspace title="Studio Gói Dịch Vụ" load={loadServices}>
+    {items => <MentorStudioDashboardContent initial={items} />}
+  </MentorWorkspace>;
 }
 
-function MentorStudioDashboardContent({ mentor }: { mentor: MentorRec | null }) {
-  const [services, setServices] = useState<MentorServiceTier[]>(mentor?.services || []);
+function MentorStudioDashboardContent({initial}: {initial: MentorServiceResponse[]}) {
+  const [services, setServices] = useState(() => arrange(initial));
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
-  const updateService = (index: number, updates: Partial<MentorServiceTier>) => {
-    setServices((prev) =>
-      prev.map((s, i) => (i === index ? { ...s, ...updates } : s))
-    );
-  };
+  function updateService(index: number, changes: Partial<Draft>) {
+    setSuccessMsg("");
+    setServices(rows => rows.map((s, i) => i === index ? {...s, ...changes, dirty:true} : s));
+  }
 
-  const addDeliverable = (serviceIndex: number) => {
-    setServices((prev) =>
-      prev.map((s, i) =>
-        i === serviceIndex
-          ? {
-              ...s,
-              deliverables: [...s.deliverables, "Bàn giao mới..."],
-            }
-          : s
-      )
-    );
-  };
-
-  const updateDeliverable = (serviceIndex: number, delIndex: number, text: string) => {
-    setServices((prev) =>
-      prev.map((s, i) =>
-        i === serviceIndex
-          ? {
-              ...s,
-              deliverables: s.deliverables.map((d, di) => (di === delIndex ? text : d)),
-            }
-          : s
-      )
-    );
-  };
-
-  const removeDeliverable = (serviceIndex: number, delIndex: number) => {
-    setServices((prev) =>
-      prev.map((s, i) =>
-        i === serviceIndex
-          ? {
-              ...s,
-              deliverables: s.deliverables.filter((_, di) => di !== delIndex),
-            }
-          : s
-      )
-    );
-  };
-
-  const handleSave = () => {
+  async function handleSave() {
     setErrorMsg("");
     setSuccessMsg("");
-    if (!mentor) {
-      setErrorMsg("Không tìm thấy hồ sơ mentor.");
-      return;
-    }
-
-    // Validation
-    for (const s of services) {
-      if (!s.name.trim()) {
-        setErrorMsg("Tên gói dịch vụ không được để trống.");
-        return;
-      }
-      if (s.priceVnd <= 0) {
-        setErrorMsg("Giá gói dịch vụ phải lớn hơn 0 ₫.");
-        return;
-      }
-      if (s.deliverables.length === 0) {
-        setErrorMsg(`Gói "${s.name}" cần có ít nhất 1 cam kết đầu ra (deliverable).`);
-        return;
-      }
-    }
-
     setSaving(true);
-    const res = actions.saveServices(services, true);
-    setSaving(false);
+    let count = 0;
+    try {
+      const changes = services.flatMap((s,index) => s.dirty ? [{index, original:s.original, data:payload(s)}] : []);
+      for (const {index, original, data} of changes) {
+        const saved = original ? await updateMentorService(original.id, original.version, data) : await createMentorService(data);
+        setServices(rows => rows.map((row, i) => i === index ? draft(saved.serviceType, saved) : row));
+        count++;
+      }
+      setSuccessMsg("Đã lưu " + count + " gói dịch vụ.");
+    } catch (error) {
+      setErrorMsg((count ? "Đã lưu " + count + " gói. " : "") + (error instanceof ApiError && error.status === 412
+        ? "Gói đã thay đổi ở nơi khác. Hãy tải lại trang để xem phiên bản mới." : message(error)));
+    } finally { setSaving(false); }
+  }
 
-    if (!res.ok) {
-      setErrorMsg(res.error || "Lưu gói dịch vụ thất bại.");
-    } else {
-      setSuccessMsg("Đã lưu và cập nhật 3 gói dịch vụ thành công!");
-      setTimeout(() => setSuccessMsg(""), 3000);
-    }
-  };
+  async function remove(index: number) {
+    const row = services[index];
+    if (!window.confirm(row.original ? "Xóa gói " + row.original.title + "?" : "Bỏ các nội dung đang nhập?")) return;
+    setSaving(true);
+    setErrorMsg("");
+    setSuccessMsg("");
+    try {
+      if (row.original) await deleteMentorService(row.original.id, row.original.version);
+      setServices(rows => rows.filter((_, i) => i !== index).some(s => s.serviceType === row.serviceType)
+        ? rows.filter((_, i) => i !== index)
+        : rows.map((s, i) => i === index ? draft(row.serviceType) : s));
+      setSuccessMsg(row.original ? "Đã xóa gói dịch vụ." : "Đã bỏ bản nháp.");
+    } catch (err) { setErrorMsg(message(err)); }
+    finally { setSaving(false); }
+  }
 
   return (
-    <RequireRole role="mentor" title="Studio Gói Dịch Vụ" description="Đăng nhập tài khoản mentor để cấu hình các gói dịch vụ đóng gói.">
+    <fieldset disabled={saving} className="min-w-0">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10">
         {/* ── Header ── */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
           <div>
             <div className="flex items-center gap-3 mb-1">
               <Package className="h-5 w-5 text-[#5E6AD2]" />
-              <h1 className="text-xl font-bold text-[#F0F2F5] tracking-tight">
-                Studio Đóng Gói Dịch Vụ — Thiết Lập 3 Gói Cố Định
+              <h1 className="text-xl font-bold text-[var(--sb-ink)] tracking-tight">
+                Studio Đóng Gói Dịch Vụ
               </h1>
             </div>
             <p className="text-sm text-[#9BA1B0]">
-              Thay vì tính tiền theo giờ mơ hồ, hãy định nghĩa rõ cam kết đầu ra (deliverables) minh bạch cho học viên.
+              Thiết lập nội dung và cam kết đầu ra. Bật Công khai để học viên thấy gói dịch vụ.
             </p>
           </div>
 
-          <Button variant="primary" disabled={saving} onClick={handleSave}>
+          <Button variant="primary" disabled={saving || !services.some(s => s.dirty)} onClick={handleSave}>
             Lưu Thay Đổi Gói
           </Button>
         </div>
@@ -147,9 +102,9 @@ function MentorStudioDashboardContent({ mentor }: { mentor: MentorRec | null }) 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-10">
           {services.map((service, idx) => (
             <div
-              key={service.id || idx}
+              key={service.original?.id ?? idx}
               className={`rounded-xl border p-5 flex flex-col justify-between ${
-                service.isFeatured
+                service.isActive
                   ? "bg-[#14171D] border-[#5E6AD2]/40 ring-1 ring-[#5E6AD2]/20"
                   : "bg-[#14171D] border-white/[0.08]"
               }`}
@@ -157,17 +112,10 @@ function MentorStudioDashboardContent({ mentor }: { mentor: MentorRec | null }) 
               <div>
                 {/* Tier label */}
                 <div className="flex items-center justify-between mb-4">
-                  <Badge variant={service.isFeatured ? "brand" : "neutral"}>
-                    Tier {service.tierNumber} • {service.category}
+                  <Badge variant={service.isActive ? "brand" : "neutral"}>
+                    Tier {tiers.findIndex(t => t.type === service.serviceType) + 1} • {tiers.find(t => t.type === service.serviceType)?.name}
                   </Badge>
-                  {service.tierNumber === 2 && (
-                    <div className="flex items-center gap-1.5">
-                      <Sparkles className="h-3 w-3 text-[#5E6AD2]" />
-                      <span className="text-[10px] text-[#7C87ED] font-mono">
-                        TOP PICK
-                      </span>
-                    </div>
-                  )}
+                  <label className="text-xs text-[#9BA1B0]"><input type="checkbox" checked={service.isActive} onChange={e => updateService(idx,{isActive:e.target.checked})} /> Công khai</label>
                 </div>
 
                 {/* Package name */}
@@ -176,51 +124,37 @@ function MentorStudioDashboardContent({ mentor }: { mentor: MentorRec | null }) 
                     Tên gói dịch vụ
                   </label>
                   <Input
-                    value={service.name}
-                    onChange={(e) => updateService(idx, { name: e.target.value })}
+                    maxLength={200} value={service.title}
+                    onChange={(e) => updateService(idx, { title: e.target.value })}
                   />
                 </div>
 
-                {/* Duration */}
-                <div className="mb-4">
-                  <Select
-                    label="Thời lượng buổi học"
-                    options={DURATION_OPTIONS}
-                    value={service.durationLabel}
-                    onChange={(val) => {
-                      const mins = val.includes("30")
-                        ? 30
-                        : val.includes("45")
-                        ? 45
-                        : val.includes("60")
-                        ? 60
-                        : val.includes("90")
-                        ? 90
-                        : 240;
-                      updateService(idx, {
-                        durationLabel: val,
-                        durationMinutes: mins,
-                        totalSessions: val.includes("Tháng") ? 4 : 1,
-                      });
-                    }}
-                  />
+                <div className="mb-4 space-y-3 text-xs text-[#9BA1B0]">
+                  <label className="block">Mô tả
+                    <Textarea maxLength={4000} value={service.description} onChange={e => updateService(idx,{description:e.target.value})} />
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label>Phút mỗi buổi<Input type="number" min={15} max={240} value={service.durationMinutes || ""} onChange={e => updateService(idx,{durationMinutes:Number(e.target.value)})} /></label>
+                    <label>Số buổi<Input type="number" min={1} max={52} value={service.totalSessions || ""} onChange={e => updateService(idx,{totalSessions:Number(e.target.value)})} /></label>
+                  </div>
+                  <Select label="Tiền tệ" options={["VND","USD"].map(value => ({value,label:value}))} value={service.currency} onChange={currency => updateService(idx,{currency})} />
                 </div>
 
                 {/* Price */}
                 <div className="mb-4">
                   <label className="block text-xs text-[#9BA1B0] mb-1 font-medium">
-                    Giá dịch vụ (VND)
+                    Giá dịch vụ ({service.currency})
                   </label>
                   <Input
                     type="number"
-                    value={service.priceVnd}
+                    value={service.price || ""}
                     onChange={(e) =>
-                      updateService(idx, { priceVnd: Number(e.target.value) })
+                      updateService(idx, { price: Number(e.target.value) })
                     }
                     className="font-mono"
                   />
                   <span className="text-[11px] text-[#27C98F] font-mono mt-1 block">
-                    Hiển thị: {vnd(service.priceVnd)}
+                    Hiển thị: {new Intl.NumberFormat("vi-VN",{style:"currency",currency:service.currency}).format(service.price)}
                   </span>
                 </div>
 
@@ -232,7 +166,7 @@ function MentorStudioDashboardContent({ mentor }: { mentor: MentorRec | null }) 
                     </label>
                     <button
                       type="button"
-                      onClick={() => addDeliverable(idx)}
+                      onClick={() => updateService(idx,{deliverables:[...service.deliverables,""]})}
                       className="text-xs text-[#5E6AD2] hover:text-[#BDC2FF] flex items-center gap-1 transition-colors"
                     >
                       <Plus className="h-3 w-3" /> Thêm cam kết
@@ -244,12 +178,12 @@ function MentorStudioDashboardContent({ mentor }: { mentor: MentorRec | null }) 
                       <div key={dIdx} className="flex items-center gap-1.5">
                         <Input
                           value={del}
-                          onChange={(e) => updateDeliverable(idx, dIdx, e.target.value)}
+                          onChange={(e) => updateService(idx,{deliverables:service.deliverables.map((d,i) => i === dIdx ? e.target.value : d)})}
                           className="text-xs"
                         />
                         <button
                           type="button"
-                          onClick={() => removeDeliverable(idx, dIdx)}
+                          onClick={() => updateService(idx,{deliverables:service.deliverables.filter((_,i) => i !== dIdx)})}
                           className="p-1.5 text-[#5D6474] hover:text-[#FF5C5C] transition-colors"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -262,13 +196,14 @@ function MentorStudioDashboardContent({ mentor }: { mentor: MentorRec | null }) 
 
               {/* Bottom preview */}
               <div className="pt-4 border-t border-white/[0.06] text-xs text-[#5D6474]">
-                Học phí giải phóng qua Escrow từng buổi học
+                <Button size="sm" variant="ghost" onClick={() => setServices(rows => [...rows,draft(service.serviceType)])}>Thêm gói cùng loại</Button>
+                <Button size="sm" variant="destructive" onClick={() => remove(idx)}>{service.original ? "Xóa gói" : "Bỏ nháp"}</Button>
               </div>
             </div>
           ))}
         </div>
       </div>
-    </RequireRole>
+    </fieldset>
   );
 }
 
