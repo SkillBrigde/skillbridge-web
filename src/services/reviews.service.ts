@@ -6,7 +6,7 @@ import type {
   PagedResult,
   PublicReviewResponse,
   ReviewSummaryResponse,
-  PendingReviewItem,
+  PendingReviewPage,
   CreateReviewRequest,
   UpdateReviewRequest,
   ReplyReviewRequest,
@@ -48,7 +48,7 @@ export function getMyPendingReviews(params?: {
   page?: number;
   pageSize?: number;
 }) {
-  return http.get<PagedResult<PendingReviewItem>>(`${BASE}/my-pending`, {
+  return http.get<PendingReviewPage>(`${BASE}/my-pending`, {
     params: params as Record<string, string | number | boolean | undefined>,
   });
 }

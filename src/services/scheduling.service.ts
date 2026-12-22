@@ -70,6 +70,20 @@ export function getMentorSlots(
   );
 }
 
+export async function availableMentorSlots(mentorId: string, start: string, end: string, limit = Infinity) {
+  const slots = new Map<string, AvailabilitySlotResponse>();
+  for (let page = 1; ; page++) {
+    const result = await getMentorSlots(mentorId, start, end, { page });
+    for (const slot of result.items) {
+      if (slot.status === "Available" && Date.parse(slot.startAtUtc) > Date.now()) {
+        slots.set(slot.id, slot);
+        if (slots.size >= limit) return [...slots.values()];
+      }
+    }
+    if (!result.hasNextPage || page >= result.totalPages) return [...slots.values()];
+  }
+}
+
 /* ---- Time-Offs ---- */
 
 export function getTimeOffs(params?: { page?: number; pageSize?: number }) {

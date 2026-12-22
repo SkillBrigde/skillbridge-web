@@ -3,7 +3,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import type { AppState, Role, User, MentorRec, Slot } from "./domain";
 import type { SessionUser } from "./server/auth";
-import { unavailableAction } from "./feature-availability";
 import type { RegistrationErrors } from "./registration";
 
 const EMPTY_STATE: AppState = {
@@ -14,13 +13,7 @@ const EMPTY_STATE: AppState = {
   mentors: [],
   slots: [],
   bookings: [],
-  ledger: [],
   wallets: {},
-  disputes: [],
-  reviews: [],
-  kyc: [],
-  messages: [],
-  payouts: [],
   payments: [],
   otp: null,
 };
@@ -244,34 +237,6 @@ export const actions = {
     commit({ ...current, session: { userId: user.id, role } });
     return { ok: true };
   },
-  // These interfaces remain available to existing views, but server-owned
-  // operations cannot succeed until their API integrations are implemented.
-  startBooking: unavailableAction,
-  lockSlot: unavailableAction,
-  expireBooking: unavailableAction,
-  payBooking: unavailableAction,
-  cancelBooking: unavailableAction,
-  rescheduleBooking: unavailableAction,
-  joinSession: unavailableAction,
-  leaveSession: unavailableAction,
-  submitProof: unavailableAction,
-  acceptSession: unavailableAction,
-  sendMessage: unavailableAction,
-  setScratchpad: unavailableAction,
-  openDispute: unavailableAction,
-  respondDispute: unavailableAction,
-  ruleDispute: unavailableAction,
-  submitReview: unavailableAction,
-  replyReview: unavailableAction,
-  deposit: unavailableAction,
-  issueOtp: unavailableAction,
-  confirmPayout: unavailableAction,
-  saveServices: unavailableAction,
-  saveAvailability: unavailableAction,
-  mentorCancel: unavailableAction,
-  submitKyc: unavailableAction,
-  reviewKyc: unavailableAction,
-  reconcile: unavailableAction,
 };
 
 export function availableSlots(

@@ -49,7 +49,7 @@ export interface CreateRescheduleRequest {
 }
 
 export interface RespondRescheduleRequest {
-  accepted: boolean;
+  isApproved: boolean;
   responseNote?: string;
 }
 
@@ -61,19 +61,24 @@ export interface ServiceSnapshotResponse {
   serviceId: string;
   title: string;
   description: string;
-  totalPrice: number;
+  price: number;
+  mentorId: string;
+  mentorUserId: string;
+  serviceType: string;
+  deliverables: string;
+  capturedAtUtc: string;
   currency: string;
   totalSessions: number;
-  sessionDurationMinutes: number;
-  serviceVersion: number;
+  durationMinutes: number;
+  version: number;
 }
 
 export interface BookingSessionResponse {
   id: string;
   sessionNumber: number;
   slotId: string;
-  startAtUtc: string;
-  endAtUtc: string;
+  startAtUtc: string | null;
+  endAtUtc: string | null;
 }
 
 export interface RescheduleRequestResponse {
@@ -83,8 +88,8 @@ export interface RescheduleRequestResponse {
   newSlotId: string;
   requestedByUserId: string;
   reason: string;
-  status: "Pending" | "Accepted" | "Rejected";
-  responseNote?: string;
+  status: "Pending" | "Applying" | "Approved" | "Rejected";
+  responseNote?: string | null;
   createdAtUtc: string;
 }
 
@@ -102,10 +107,10 @@ export interface BookingResponse {
   };
   totalAmount: number;
   currency: string;
-  heldUntilUtc?: string;
-  mentorNote?: string;
-  cancellationReason?: string;
-  cancelledBy?: string;
+  heldUntilUtc: string;
+  mentorNote?: string | null;
+  cancellationReason?: string | null;
+  cancelledBy?: string | null;
   createdAtUtc: string;
   updatedAtUtc: string;
   sessions: BookingSessionResponse[];
@@ -114,7 +119,7 @@ export interface BookingResponse {
 
 export interface BookingAuditLogResponse {
   id: string;
-  oldStatus: string;
+  oldStatus: string | null;
   newStatus: string;
   changedByUserId?: string;
   reason?: string;

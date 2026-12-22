@@ -1,7 +1,7 @@
 /**
  * Learning API service — calls BFF proxy `/api/v1/learning/sessions/*`
  */
-import { http, httpAuthClient } from "@/lib/http-auth-client";
+import { http, httpAuthClient, responseError } from "@/lib/http-auth-client";
 import type {
   PagedResult,
   LearningSessionResponse,
@@ -111,8 +111,7 @@ export async function uploadSessionMaterial(
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => null);
-    throw new Error(errorData?.detail || "Không thể tải lên tài liệu.");
+    throw await responseError(response);
   }
 
   return response.json();
@@ -124,6 +123,19 @@ export function deleteSessionMaterial(sessionId: string, materialId: string) {
 
 export function getMaterialDownloadUrl(sessionId: string, materialId: string): string {
   return `${BASE}/${sessionId}/materials/${materialId}/download`;
+}
+
+export async function downloadMaterial(sessionId: string, item: SessionMaterialResponse) {
+  const response = await httpAuthClient(getMaterialDownloadUrl(sessionId,item.id));
+  if (!response.ok) throw await responseError(response);
+  const blob = await response.blob();
+  if (blob.size !== item.fileSizeBytes) throw new Error("Tệp tải về chưa đầy đủ.");
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = item.fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 /* ---- Action Items ---- */

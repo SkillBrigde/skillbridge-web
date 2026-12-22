@@ -41,6 +41,9 @@ export async function httpAuthClient(
     ...init,
     headers,
     credentials: "same-origin",
+  }).catch((error) => {
+    if (init.signal?.aborted) throw error;
+    throw new ApiError("Không thể kết nối máy chủ. Vui lòng kiểm tra mạng.", 0);
   });
   if (response.status === 401) {
     handleUnauthorized();
@@ -49,6 +52,15 @@ export async function httpAuthClient(
   return response;
 }
 export const apiClient = httpAuthClient;
+
+export async function responseError(res: Response): Promise<ApiError> {
+  const data = await res.json().catch(() => null);
+  const detail = typeof data?.detail === "string" ? data.detail.trim() : "";
+  const message = res.status >= 500
+    ? "Máy chủ tạm thời không khả dụng. Vui lòng thử lại."
+    : detail || "Không thể xử lý yêu cầu (HTTP " + res.status + ").";
+  return new ApiError(message, res.status, data);
+}
 
 async function parseResponseBody<T>(res: Response): Promise<T> {
   if (res.status === 204 || res.headers.get("content-length") === "0") {
@@ -71,12 +83,7 @@ export const http = {
   ): Promise<T> => {
     const res = await httpAuthClient(url, { ...options, method: "GET" });
     if (!res.ok) {
-      const errorData = await res.json().catch(() => null);
-      throw new ApiError(
-        res.statusText || "Lỗi yêu cầu máy chủ",
-        res.status,
-        errorData,
-      );
+      throw await responseError(res);
     }
     return parseResponseBody<T>(res);
   },
@@ -97,12 +104,7 @@ export const http = {
           : undefined,
     });
     if (!res.ok) {
-      const errorData = await res.json().catch(() => null);
-      throw new ApiError(
-        res.statusText || "Lỗi yêu cầu máy chủ",
-        res.status,
-        errorData,
-      );
+      throw await responseError(res);
     }
     return parseResponseBody<T>(res);
   },
@@ -123,12 +125,7 @@ export const http = {
           : undefined,
     });
     if (!res.ok) {
-      const errorData = await res.json().catch(() => null);
-      throw new ApiError(
-        res.statusText || "Lỗi yêu cầu máy chủ",
-        res.status,
-        errorData,
-      );
+      throw await responseError(res);
     }
     return parseResponseBody<T>(res);
   },
@@ -149,12 +146,7 @@ export const http = {
           : undefined,
     });
     if (!res.ok) {
-      const errorData = await res.json().catch(() => null);
-      throw new ApiError(
-        res.statusText || "Lỗi yêu cầu máy chủ",
-        res.status,
-        errorData,
-      );
+      throw await responseError(res);
     }
     return parseResponseBody<T>(res);
   },
@@ -165,12 +157,7 @@ export const http = {
   ): Promise<T> => {
     const res = await httpAuthClient(url, { ...options, method: "DELETE" });
     if (!res.ok) {
-      const errorData = await res.json().catch(() => null);
-      throw new ApiError(
-        res.statusText || "Lỗi yêu cầu máy chủ",
-        res.status,
-        errorData,
-      );
+      throw await responseError(res);
     }
     return parseResponseBody<T>(res);
   },

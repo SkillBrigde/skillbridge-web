@@ -116,23 +116,6 @@ export interface BookingRec {
     feeVnd: number;
     refundedVnd: number;
   };
-  startedAt?: number;
-  proof?: {
-    files: string[];
-    note: string;
-    submittedAt: number;
-    deadlineAt: number;
-    durationLabel: string;
-  };
-  attendance: {
-    menteeJoin?: number;
-    menteeLeave?: number;
-    mentorJoin?: number;
-    mentorLeave?: number;
-  };
-  scratchpad?: string;
-  reviewId?: string;
-  disputeId?: string;
   note?: string;
   createdAt: number;
 }
@@ -203,22 +186,6 @@ export interface DisputeRec {
   events: DisputeEvent[];
 }
 
-export interface ReviewRec extends SessionReview {
-  isPublic: boolean;
-  serviceName: string;
-}
-
-export interface MessageRec {
-  id: string;
-  bookingId: string;
-  senderId: string;
-  senderName: string;
-  role: Role;
-  text: string;
-  ts: number;
-  flagged: boolean;
-}
-
 export interface PayoutRec {
   id: string;
   code: string;
@@ -275,16 +242,9 @@ export interface AppState {
   mentors: MentorRec[];
   slots: Slot[];
   bookings: BookingRec[];
-  ledger: LedgerEntry[];
   wallets: Record<string, number>;
-  disputes: DisputeRec[];
-  reviews: ReviewRec[];
-  kyc: KycApp[];
-  messages: MessageRec[];
-  payouts: PayoutRec[];
   payments: PaymentRec[];
   otp: { userId: string; code: string; expiresAt: number } | null;
-  reconciledAt?: number;
 }
 
 export type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };

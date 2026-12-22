@@ -33,12 +33,14 @@ export interface RecommendedMentorResponse {
 
 export interface MentorMetricsResponse {
   mentorId: string;
+  acceptanceRate: number | null;
+  completionRate: number | null;
+  averageResponseTimeMinutes: number | null;
+  repeatMenteeCount: number;
   totalSessions: number;
+  averageRating: number | null;
   totalReviews: number;
-  averageRating: number;
-  completionRate: number;
-  repeatMenteeRate: number;
-  updatedAtUtc: string;
+  lastCalculatedAtUtc: string;
 }
 
 export interface TrendingSkillResponse {

@@ -43,8 +43,8 @@ export interface PublicReviewResponse {
   expertiseRating: number;
   helpfulnessRating: number;
   comment: string;
-  mentorReply?: string;
-  mentorRepliedAtUtc?: string;
+  mentorReply: string | null;
+  mentorRepliedAtUtc: string | null;
   createdAtUtc: string;
   updatedAtUtc: string;
 }
@@ -62,4 +62,12 @@ export interface PendingReviewItem {
   bookingId: string;
   mentorId: string;
   sessionId: string;
+}
+
+export interface PendingReviewPage {
+  items: PendingReviewItem[];
+  page: number;
+  pageSize: number;
+  totalCount: number;
+  totalPages: number;
 }

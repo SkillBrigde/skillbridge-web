@@ -45,9 +45,7 @@ export interface CreateAvailabilityRuleRequest {
   endTime: string;
 }
 
-export interface UpdateAvailabilityRuleRequest {
-  startTime: string;
-  endTime: string;
+export interface UpdateAvailabilityRuleRequest extends CreateAvailabilityRuleRequest {
   isActive: boolean;
 }
 
@@ -60,10 +58,11 @@ export type SlotStatus = "Available" | "Held" | "Booked" | "Locked";
 export interface AvailabilitySlotResponse {
   id: string;
   mentorId: string;
-  startUtc: string;
-  endUtc: string;
+  startAtUtc: string;
+  endAtUtc: string;
   status: SlotStatus;
-  durationMinutes: number;
+  bookingId: string | null;
+  createdAtUtc: string;
 }
 
 /* ------------------------------------------------------------------ */
